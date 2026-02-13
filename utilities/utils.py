@@ -251,7 +251,7 @@ import os, json
 
 def is_hf_semseg_model(model: torch.nn.Module) -> bool:
     """True for HF semseg models (SegFormer / UPerNet / Mask2Former)."""
-    mtype = getattr(getattr(model, "configs", None), "model_type", "")
+    mtype = getattr(getattr(model, "config", None), "model_type", "")
     return str(mtype).lower() in {"segformer", "upernet", "mask2former"}
 
 
@@ -285,9 +285,9 @@ def save_checkpoint(model, processor, cfg, best_miou: float) -> str:
                 pass
 
         meta = {
-            "model_type": str(getattr(getattr(model, "configs", None), "model_type", "")),
-            "num_labels": int(getattr(getattr(model, "configs", None), "num_labels", 0) or 0),
-            "ignore_index": int(getattr(getattr(model, "configs", None), "ignore_index", 255) or 255),
+            "model_type": str(getattr(getattr(model, "config", None), "model_type", "")),
+            "num_labels": int(getattr(getattr(model, "config", None), "num_labels", 0) or 0),
+            "ignore_index": int(getattr(getattr(model, "config", None), "ignore_index", 255) or 255),
             "best_miou": float(best_miou),
         }
         with open(os.path.join(out_dir, "training_meta.json"), "w") as f:

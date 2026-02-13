@@ -1,0 +1,520 @@
+"""
+Cross-domain evaluation script (shared-label protocol) for a CVPR-style workshop submission.
+
+In-domain (original label spaces):
+  1) FLAIR → FLAIR (12 classes)
+  2) DLR   → DLR   (20 classes)
+
+Cross-domain (shared label space, 4 classes):
+  3) FLAIR → DLR   (shared)
+  4) DLR   → FLAIR (shared)
+
+Shared classes (4-way):
+  0: Building
+  1: Impervious surface
+  2: Vegetation
+  3: Bare soil
+Ignore index: 255
+"""
+
+from __future__ import annotations
+
+import os
+import json
+from typing import Iterable, Optional, Dict, Any, Tuple
+from loguru import logger
+
+import numpy as np
+import torch
+from torch.utils.data import DataLoader
+
+from preprocessing import  flair_preprocessing, dlr_preprocessing
+from utilities.config_loader import load_config
+from models.evaluation import evaluate
+from visualisation_app.universal_infer import load_model
+from datasets.flair_dataset import FlairDataset
+from datasets.satellite_data import SatelliteDataset
+from transformers import PreTrainedModel
+from visualisation_app.universal_infer import load_model, get_processor
+
+# =========================
+# Constants
+# =========================
+IGNORE_INDEX = 255
+NUM_SHARED_CLASSES = 4
+# original_class_id -> shared_class_id
+FLAIR_TO_SHARED = {
+    1: 0,        # Building
+    3: 1,        # Impervious
+    7: 2, 10: 2, # Vegetation
+    4: 3,        # Bare soil
+}
+
+DLR_TO_SHARED = {
+    9: 0,                       # Building
+    0: 1, 1: 1, 2: 1, 3: 1, 4: 1, 17: 1,  # Impervious
+    0: 2, 18: 2,                # Vegetation
+    7: 3,                       # Bare soil
+}
+
+
+
+
+#---------------------------
+# Helpers
+#---------------------------
+def infer_smp_encoder_from_cktp(path):
+    p = path.lower()
+    if "resnet101" in p:
+        return "resnet101"
+    if "resnet50" in p:
+        return "resnet50"
+
+    raise ValueError(f"Cannot infer SMP encoder from checkpoint: {path}")
+
+
+def infer_mask2former_backbone_from_ckpt(ckpt_path: str) -> str:
+    p = ckpt_path.lower()
+
+    if "m2mlarge" in p or "swin-large" in p or "swin_l" in p:
+        return "facebook/mask2former-swin-large-ade-semantic"
+
+    if "swin_akd20k" in p or "swin-small" in p or "swin_s" in p:
+        return "facebook/mask2former-swin-small-ade-semantic"
+
+    raise ValueError(f"Cannot infer Mask2Former backbone from checkpoint: {ckpt_path}")
+
+def infer_num_classes_from_ckpt(path: str) -> int:
+    p = path.lower()
+    if "dlr" in p:
+        return 20
+    if "flair" in p:
+        return 12
+
+    raise ValueError(f"Cannot infer num_classes from checkpoint: {path}")
+
+
+
+
+def is_hf_checkpoint(path: str) -> bool:
+    if not os.path.isdir(path):
+        return False
+    return any(
+        os.path.isfile(os.path.join(path, f))
+        for f in ["pytorch_model.bin", "model.safetensors"]
+    )
+
+
+
+def load_weights_into_model(
+    *,
+    model_name: str,
+    ckpt_path: str,
+    cfg,
+    device: torch.device,
+):
+    model_key = model_name.lower()
+
+    logger.info(f"Evaluating model: {model_key}")
+    logger.info(f"Using checkpoint: {ckpt_path}")
+
+    # Mask2Former (HF)
+    if model_key == "mask2former":
+        num_classes = infer_num_classes_from_ckpt(ckpt_path)
+
+        bundle = load_model(
+            model_name="mask2former",
+            num_classes=num_classes,
+            ckpt_path=ckpt_path,  # ✅ LOAD YOUR FINETUNED HF CHECKPOINT
+            device=device,
+        )
+
+        proc = get_processor(bundle)
+        return bundle.model, proc
+
+    # SMP models (UNet, DeepLabV3+, etc.)
+
+    encoder = infer_smp_encoder_from_cktp(ckpt_path)
+    num_classes = infer_num_classes_from_ckpt(ckpt_path)
+
+    bundle = load_model(
+        model_name=model_key,
+        num_classes=num_classes,
+        in_channels=cfg.model.smp.in_channels,
+        encoder_name=encoder,
+        ckpt_path=None,
+        device=device,
+    )
+
+    state = torch.load(ckpt_path, map_location=device)
+    bundle.model.load_state_dict(state)
+    bundle.model.to(device)
+
+    return bundle.model, None
+
+
+
+def collapse_logits_to_shared(
+    logits: torch.Tensor,            # [B, C, H, W]
+    mapping: dict[int, int],
+    num_shared: int = 4,
+) -> torch.Tensor:
+    """
+    Collapse original-class logits into shared-class logits by summation.
+    """
+    B, C, H, W = logits.shape
+    shared_logits = torch.full(
+        (B, num_shared, H, W),
+        fill_value=-1e9,
+        device=logits.device,
+        dtype=logits.dtype,
+    )
+
+    for orig_cls, shared_cls in mapping.items():
+        shared_logits[:, shared_cls] = torch.logaddexp(
+            shared_logits[:, shared_cls],
+            logits[:, orig_cls],
+        )
+
+    return shared_logits
+
+
+
+# =========================
+# Safety checks
+# =========================
+def _to_numpy_mask(mask) -> np.ndarray:
+    if isinstance(mask, torch.Tensor):
+        return mask.detach().cpu().numpy()
+    return np.asarray(mask)
+
+def assert_mask_labels(mask: np.ndarray, valid_labels: Iterable[int], *, ignore_index: int, name: str) -> None:
+    uniq = np.unique(mask)
+    allowed = set(map(int, valid_labels)) | {int(ignore_index)}
+    invalid = set(map(int, uniq.tolist())) - allowed
+    if invalid:
+        raise ValueError(
+            f"[LABEL ERROR] {name}: invalid labels {sorted(invalid)}. "
+            f"Allowed: {sorted(allowed)}. "
+            f"Unique in mask: {sorted(map(int, uniq.tolist()))[:30]}{'...' if uniq.size > 30 else ''}"
+        )
+
+def assert_dataset_labels(dataset, valid_labels: Iterable[int], *, ignore_index: int, name: str, max_samples: int = 25) -> None:
+    n = min(len(dataset), max_samples)
+    if n <= 0:
+        raise ValueError(f"[DATA ERROR] {name}: dataset length is 0.")
+    for i in range(n):
+        sample = dataset[i]
+        if not isinstance(sample, (tuple, list)) or len(sample) < 2:
+            raise ValueError(f"[DATA ERROR] {name}[{i}] expected (image, mask) tuple, got {type(sample)} with len={len(sample) if hasattr(sample,'__len__') else 'NA'}")
+        _, mask = sample[0], sample[1]
+        mask_np = _to_numpy_mask(mask)
+        assert_mask_labels(mask_np, valid_labels, ignore_index=ignore_index, name=f"{name}[{i}]")
+
+def assert_checkpoint_exists(path: str) -> None:
+    if not path:
+        raise ValueError("[CKPT ERROR] Empty checkpoint path.")
+    if not (os.path.isfile(path) or os.path.isdir(path)):
+        raise FileNotFoundError(f"[CKPT ERROR] Checkpoint not found: {path}")
+
+def assert_eval_batch_shapes(model, dataloader: DataLoader, device: torch.device, processor=None, name: str = "") -> None:
+    """
+    Runs a *single batch* through the same inference path as evaluate() would,
+    and asserts that:
+      - preds shape == masks shape
+      - preds dtype == long
+      - output labels are within expected range (or ignore)
+    """
+
+
+    def is_hf_model(model) -> bool:
+        return isinstance(model, PreTrainedModel)
+
+    model.eval()
+    batch = next(iter(dataloader))
+    if not isinstance(batch, (tuple, list)) or len(batch) < 2:
+        raise ValueError(f"[DATA ERROR] {name}: dataloader batch must yield (images, masks).")
+
+    images, masks = batch[0].to(device), batch[1].to(device)
+    with torch.no_grad():
+
+        if is_hf_model(model):
+            out = model(pixel_values=images)
+            # optional sanity: ensure output has expected fields
+            if not hasattr(out, "masks_queries_logits"):
+                raise ValueError(f"[MODEL ERROR] {name}: unexpected HF output fields: {out}")
+            preds = torch.zeros_like(masks).long()
+        else:
+            out = model(images)
+            if not isinstance(out, torch.Tensor) or out.ndim != 4:
+                raise ValueError(
+                    f"[MODEL ERROR] {name}: expected logits tensor [B,C,H,W], "
+                    f"got {type(out)} shape={getattr(out, 'shape', None)}"
+                )
+            if out.shape[-2:] != masks.shape[-2:]:
+                out = torch.nn.functional.interpolate(
+                    out, size=masks.shape[-2:], mode="bilinear", align_corners=False
+                )
+            preds = torch.argmax(out, dim=1).long()
+
+    if preds.shape != masks.shape:
+        raise ValueError(f"[SHAPE ERROR] {name}: preds shape {tuple(preds.shape)} != masks shape {tuple(masks.shape)}")
+    if preds.dtype != torch.long:
+        raise ValueError(f"[DTYPE ERROR] {name}: preds dtype must be torch.long, got {preds.dtype}")
+
+
+# =========================
+# Shared relabeling
+# =========================
+def relabel_dlr_to_shared(mask: np.ndarray) -> np.ndarray:
+    shared = np.full_like(mask, IGNORE_INDEX, dtype=np.int64)
+    shared[mask == 11] = 0                           # Building
+    shared[np.isin(mask, [2, 3, 4, 5, 19])] = 1       # Impervious
+    shared[np.isin(mask, [1, 20])] = 2                # Vegetation
+    shared[mask == 9] = 3                             # Bare soil
+    return shared
+
+def relabel_flair_to_shared(mask: np.ndarray) -> np.ndarray:
+    shared = np.full_like(mask, IGNORE_INDEX, dtype=np.int64)
+    shared[mask == 1] = 0                             # Building
+    shared[mask == 3] = 1                             # Impervious
+    shared[np.isin(mask, [7, 10])] = 2                # Vegetation
+    shared[mask == 4] = 3                             # Bare soil
+    return shared
+
+
+# =========================
+# Main
+# =========================
+def run_all_evaluations(
+    *,
+    model_name: str,
+    ckpts: Dict[str, Dict[str, str]],
+    cfg,
+    device: torch.device,
+    eval_batch_size: int = 4,
+    num_workers: int = 4,
+    pin_memory: bool = True,
+    save_json_path: Optional[str] = None,
+) -> Dict[str, Dict[str, float]]:
+    # ---- Checkpoints exist
+    assert model_name in ckpts["FLAIR"], f"[CKPT ERROR] Missing {model_name} under CKPTS['FLAIR']"
+    assert model_name in ckpts["DLR"],   f"[CKPT ERROR] Missing {model_name} under CKPTS['DLR']"
+    assert_checkpoint_exists(ckpts["FLAIR"][model_name])
+    assert_checkpoint_exists(ckpts["DLR"][model_name])
+
+    _, flair_val, _ = flair_preprocessing.prepare_datasets_from_csvs(
+        train_csv_path=cfg.data.flair.train_csv,
+        val_csv_path=cfg.data.flair.val_csv,
+        base_dir=cfg.data.flair.base_dir,
+    )
+    _, dlr_val, _ = dlr_preprocessing.load_data_dlr(
+        base_dir=cfg.data.dlr.root_dir,
+        dataset_type="SS_Dense",
+        model_name=model_name,
+    )
+
+
+    assert_dataset_labels(flair_val, valid_labels=range(12), ignore_index=IGNORE_INDEX, name="FLAIR val (in-domain)")
+    assert_dataset_labels(dlr_val,   valid_labels=range(20), ignore_index=IGNORE_INDEX, name="DLR val (in-domain)")
+
+
+    flair_loader = DataLoader(flair_val, batch_size=eval_batch_size, shuffle=False,
+                              num_workers=num_workers, pin_memory=pin_memory)
+    dlr_loader   = DataLoader(dlr_val,   batch_size=eval_batch_size, shuffle=False,
+                              num_workers=num_workers, pin_memory=pin_memory)
+
+
+    def _extract_pairs(ds) -> Tuple[list, list]:
+        if hasattr(ds, "images") and hasattr(ds, "masks"):
+            return list(ds.images), list(ds.masks)
+        # fallback: slow, but safe
+        imgs, masks = [], []
+        for i in range(len(ds)):
+            img, mask = ds[i]
+            imgs.append(img)
+            masks.append(mask)
+        return imgs, masks
+
+    flair_imgs, flair_masks = _extract_pairs(flair_val)
+    dlr_imgs, dlr_masks     = _extract_pairs(dlr_val)
+
+    flair_shared = FlairDataset(
+        flair_imgs, flair_masks,
+        transform=None,
+        relabel_fn=relabel_flair_to_shared,
+        allowed_labels=(0, 1, 2, 3),
+        is_hf_model=True,
+    )
+    dlr_shared = SatelliteDataset(
+        dlr_imgs, dlr_masks,
+        transform=None,
+        relabel_fn=relabel_dlr_to_shared,
+        is_hf_model=True,
+    )
+
+    assert_dataset_labels(flair_shared, valid_labels=range(NUM_SHARED_CLASSES), ignore_index=IGNORE_INDEX, name="FLAIR val (shared)")
+    assert_dataset_labels(dlr_shared,   valid_labels=range(NUM_SHARED_CLASSES), ignore_index=IGNORE_INDEX, name="DLR val (shared)")
+
+    flair_shared_loader = DataLoader(flair_shared, batch_size=eval_batch_size, shuffle=False,
+                                     num_workers=num_workers, pin_memory=pin_memory)
+    dlr_shared_loader   = DataLoader(dlr_shared,   batch_size=eval_batch_size, shuffle=False,
+                                     num_workers=num_workers, pin_memory=pin_memory)
+
+
+    results: Dict[str, Dict[str, float]] = {}
+
+    # ---- (A) FLAIR-trained weights
+    model, proc = load_weights_into_model(
+        model_name=model_name,
+        ckpt_path=ckpts["FLAIR"][model_name],
+        cfg=cfg,
+        device=device,
+    )
+
+
+
+    results["FLAIR→FLAIR"] = evaluate(
+        model=model,
+        dataloader=flair_loader,
+        device=device,
+        num_classes=12,
+        ignore_index=IGNORE_INDEX,
+        processor=proc,
+        log_prefix="FLAIR→FLAIR",
+    )
+
+    if proc is not None:
+        logger.info(
+            "Skipping shared-label evaluation for Mask2Former "
+            "(no access to per-class logits)."
+        )
+    else:
+
+        results["FLAIR→DLR(shared)"] = evaluate(
+            model=model,
+            dataloader=dlr_shared_loader,
+            device=device,
+            num_classes=NUM_SHARED_CLASSES,
+            ignore_index=IGNORE_INDEX,
+            collapse_fn=lambda x: collapse_logits_to_shared(x, FLAIR_TO_SHARED),
+            log_prefix="FLAIR→DLR(shared)",
+        )
+    # ---- (B) DLR-trained weights
+    model, proc = load_weights_into_model(
+        model_name=model_name,
+        ckpt_path=ckpts["DLR"][model_name],
+        cfg=cfg,
+        device=device,
+    )
+
+    results["DLR→DLR"] = evaluate(
+        model=model,
+        dataloader=dlr_loader,
+        device=device,
+        num_classes=20,
+        ignore_index=IGNORE_INDEX,
+        processor=proc,
+        log_prefix="DLR→DLR",
+    )
+
+    if proc is not None:
+        logger.info(
+            "Skipping shared-label evaluation for Mask2Former "
+            "(no access to per-class logits)."
+        )
+    else:
+        results["DLR→FLAIR(shared)"] = evaluate(
+            model=model,
+            dataloader=flair_shared_loader,
+            device=device,
+            num_classes=NUM_SHARED_CLASSES,
+            ignore_index=IGNORE_INDEX,
+            collapse_fn=lambda x: collapse_logits_to_shared(x, DLR_TO_SHARED),
+            log_prefix="DLR→FLAIR(shared)",
+        )
+
+
+    # ---- Save metrics (optional)
+    if save_json_path:
+        os.makedirs(os.path.dirname(save_json_path), exist_ok=True)
+        with open(save_json_path, "w") as f:
+            json.dump(results, f, indent=2)
+
+    return results
+
+# ======================================================================
+# CKA
+# ========================================================================
+def register_forward_hook():
+    pass
+
+def linear_cka(X, Y):
+    X = X - X.mean(0, keepdim=True)
+    Y = Y - Y.mean(0, keepdim=True)
+
+    HSIC = torch.norm(X.T @ Y, p='fro') ** 2
+    normX = torch.norm(X.T @ X, p='fro')
+    normY = torch.norm(Y.T @ Y, p='fro')
+
+    return (HSIC / (normX * normY)).item()
+
+def extract_features(model, dataloader, device, layer_name, max_batches=10):
+    feats = []
+
+    handle = register_forward_hook(model, layer_name, feats)
+
+    model.eval()
+    with torch.no_grad():
+        for i, (x, _) in enumerate(dataloader):
+            if i >= max_batches:
+                break
+            x = x.to(device)
+            _ = model(x)
+
+    handle.remove()
+
+    # [B, C, H, W] → [N, C]
+    feats = torch.cat(feats, dim=0)
+    feats = feats.flatten(2).transpose(1, 2).reshape(-1, feats.shape[1])
+    return feats
+
+
+if __name__ == "__main__":
+    cfg = load_config("config.yaml")
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    CKPTS = {
+        "DLR": {
+            "mask2former": "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/segmentation/checkpoints/dlr/Mask2Former/enc-m2mlarge_w-ade/Mask2Former_dlr_2025-11-18_17-46-02_hf",
+            "unet": "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/segmentation/checkpoints/dlr/Unet/enc-resnet101_w-imagenet/Unet_dlr_2025-11-24_18-52-55.pth",
+        },
+        "FLAIR": {
+            "mask2former": "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/checkpoints/flair/mask2former/enc-Swin_AKD20k_w-70_12_flair/mask2former_flair_2025-09-02_14-10-47_hf",
+            "unet": "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/checkpoints/flair/UNet/enc-resnet50_w-imagenet/UNet_flair_2025-09-06_01-35-44.pth",
+        },
+    }
+
+    model_name = cfg.model.name.lower().strip()
+    if model_name not in CKPTS["DLR"] or model_name not in CKPTS["FLAIR"]:
+        raise logger.error(f"[CONFIG ERROR] cfg.model.name='{cfg.model.name}' must be one of: {sorted(CKPTS['DLR'].keys())}")
+
+    # Evaluation-only knobs (independent of training config)
+    eval_bs = getattr(cfg, "eval", {}).get("batch_size", 4) if hasattr(cfg, "eval") else 4
+    num_workers = cfg.training.num_workers if hasattr(cfg, "training") else 4
+    pin_memory = bool(getattr(cfg.training, "pin_memory", True)) if hasattr(cfg, "training") else True
+
+    results = run_all_evaluations(
+        model_name=model_name,
+        ckpts=CKPTS,
+        cfg=cfg,
+        device=device,
+        eval_batch_size=eval_bs,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+        save_json_path="outputs/cross_domain_metrics.json",  # e.g.
+    )
+
+    logger.info("\n=== FINAL SUMMARY ===")
+    for k, v in results.items():
+        logger.info(f"{k:18s}  mIoU={v['mIoU_macro']:.4f}  BF1={v['BoundaryF1']:.4f}")

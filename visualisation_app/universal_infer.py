@@ -98,13 +98,82 @@ def _build_smp_deeplab(num_classes: int, in_channels: int, encoder_name: str):
                              in_channels=in_channels, classes=num_classes)
 
 def _build_hf(model_name: str,
+              num_classes: Optional[int],
+              ckpt_or_hub: Optional[str] = None,
+              class_names: Optional[list] = None,
+              ignore_index: int = 255):
+    hub = ckpt_or_hub or HF_DEFAULTS[model_name]
+
+    if num_classes is None:
+        if model_name == "segformer":
+            model = SegformerForSemanticSegmentation.from_pretrained(hub)
+        elif model_name == "upernet":
+            model = UperNetForSemanticSegmentation.from_pretrained(hub)
+        elif model_name == "mask2former":
+            model = Mask2FormerForUniversalSegmentation.from_pretrained(hub)
+        else:
+            raise ValueError(model_name)
+
+        model.config.ignore_index = ignore_index
+
+        proc_kwargs = HF_PROC_DEFAULTS.get(model_name, {}).copy()
+        proc_spec = ProcessorSpec(
+            name_or_path=hub,
+            reduce_labels=bool(proc_kwargs.get("reduce_labels", False)),
+            do_rescale=bool(proc_kwargs.get("do_rescale", True)),
+            size=proc_kwargs.get("size"),
+        )
+
+        return model, proc_spec
+
+    id2label = {i: (class_names[i] if class_names else f"Class_{i}")
+                for i in range(num_classes)}
+    label2id = {v: k for k, v in id2label.items()}
+
+    if model_name == "segformer":
+        model = SegformerForSemanticSegmentation.from_pretrained(
+            hub,
+            num_labels=num_classes,
+            id2label=id2label,
+            label2id=label2id,
+            ignore_mismatched_sizes=True,
+        )
+    elif model_name == "upernet":
+        model = UperNetForSemanticSegmentation.from_pretrained(
+            hub,
+            num_labels=num_classes,
+            id2label=id2label,
+            label2id=label2id,
+            ignore_mismatched_sizes=True,
+        )
+    elif model_name == "mask2former":
+        model = Mask2FormerForUniversalSegmentation.from_pretrained(
+            hub,
+            num_labels=num_classes,
+            id2label=id2label,
+            label2id=label2id,
+            ignore_mismatched_sizes=True,
+        )
+    else:
+        raise ValueError(model_name)
+
+    model.config.ignore_index = ignore_index
+
+    proc_kwargs = HF_PROC_DEFAULTS.get(model_name, {}).copy()
+    proc_spec = ProcessorSpec(
+        name_or_path=hub,
+        reduce_labels=bool(proc_kwargs.get("reduce_labels", False)),
+        do_rescale=bool(proc_kwargs.get("do_rescale", True)),
+        size=proc_kwargs.get("size"),
+    )
+    return model, proc_spec
+
+"""def _build_hf(model_name: str,
               num_classes: int,
               ckpt_or_hub: Optional[str] = None,
               class_names: Optional[list] = None,
               ignore_index: int = 255):
-    """
-    Mirrors your training builders: constructs model and returns (model, ProcessorSpec).
-    """
+
     hub = ckpt_or_hub or HF_DEFAULTS[model_name]
     proc_kwargs = HF_PROC_DEFAULTS.get(model_name, {}).copy()
     id2label = {i: (class_names[i] if class_names else f"Class_{i}") for i in range(num_classes)}
@@ -136,7 +205,7 @@ def _build_hf(model_name: str,
         do_rescale=bool(proc_kwargs.get("do_rescale", True)),
         size=proc_kwargs.get("size"),
     )
-    return model, proc_spec
+    return model, proc_spec"""
 
 # ---------- Checkpoint loading for SMP ----------
 def _load_smp_checkpoint_if_any(model: torch.nn.Module,
@@ -173,13 +242,13 @@ def _load_smp_checkpoint_if_any(model: torch.nn.Module,
 
 # ---------- Public: load_model ----------
 def load_model(model_name: str,
-               num_classes: int,
                in_channels: int = 3,
                encoder_name: Optional[str] = None,
                ckpt_path: Optional[str] = None,
                device: Optional[torch.device] = None,
                # HF parity knobs (optional; defaults mirror training)
                class_names: Optional[list] = None,
+               num_classes: Optional[int] = None,
                ignore_index: int = 255) -> ModelBundle:
     """
     Load any supported model with desired num_classes/in_channels and an optional checkpoint.
@@ -236,11 +305,25 @@ _PROCESSOR_CACHE: Dict[Tuple[Any, ...], AutoImageProcessor] = {}
 def _get_processor(spec: ProcessorSpec):
     key = spec.cache_key()
     if key not in _PROCESSOR_CACHE:
-        kwargs = dict(reduce_labels=spec.reduce_labels, do_rescale=spec.do_rescale)
+        kwargs = {}
+        # Only pass args if supported; safest approach:
+        try_kwargs = dict(reduce_labels=spec.reduce_labels, do_rescale=spec.do_rescale)
         if spec.size is not None:
-            kwargs["size"] = spec.size
-        _PROCESSOR_CACHE[key] = AutoImageProcessor.from_pretrained(spec.name_or_path, **kwargs)
+            try_kwargs["size"] = spec.size
+
+        proc = AutoImageProcessor.from_pretrained(spec.name_or_path)
+        # re-init via from_pretrained with supported kwargs
+        _PROCESSOR_CACHE[key] = AutoImageProcessor.from_pretrained(spec.name_or_path, **try_kwargs)
     return _PROCESSOR_CACHE[key]
+
+
+def get_processor(bundle: ModelBundle):
+    if not bundle.is_hf:
+        return None
+    if bundle.processor_spec is None:
+        raise ValueError("HF bundle missing processor_spec.")
+    return _get_processor(bundle.processor_spec)
+
 
 # ---------- Public: predict one patch ----------
 def predict_patch(np_patch: np.ndarray,

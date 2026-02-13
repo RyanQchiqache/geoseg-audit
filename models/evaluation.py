@@ -13,6 +13,7 @@ def evaluate(
     device: torch.device,
     epoch: Optional[int] = None,
     writer: Optional["SummaryWriter"] = None,
+    collapse_fn=None,
     *,
     num_classes: int,
     ignore_index: int = 255,
@@ -194,6 +195,8 @@ def evaluate(
                 logits = out
                 if logits.shape[-2:] != masks.shape[-2:]:
                     logits = F.interpolate(logits, size=masks.shape[-2:], mode="bilinear", align_corners=False)
+                if collapse_fn is not None:
+                    logits = collapse_fn(logits)
                 preds = torch.argmax(logits, dim=1)  # [B,H,W]
             elif out.dim() == 3:
                 preds = out.long()  # already per-pixel class IDs [B,H,W]

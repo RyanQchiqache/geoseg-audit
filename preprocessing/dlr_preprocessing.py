@@ -159,8 +159,8 @@ def load_data_dlr(base_dir, dataset_type="SS_Dense", model_name="Mask2former"):
 
 
     else:
-        train_dataset = SatelliteDataset(X_train, y_train, transform=train_tf, relabel_fn=relabel_fn_ignore, use_processor=cfg.data.dlr.use_processor, is_hf_model=cfg.data.dlr.is_hf_model)
-        val_dataset = SatelliteDataset(X_val, y_val, transform=val_tf, relabel_fn=relabel_fn_ignore, is_hf_model=cfg.data.dlr.is_hf_model)
+        train_dataset = SatelliteDataset(X_train, y_train, transform=train_tf, relabel_fn=relabel_fn, use_processor=cfg.data.dlr.use_processor, is_hf_model=cfg.data.dlr.is_hf_model)
+        val_dataset = SatelliteDataset(X_val, y_val, transform=val_tf, relabel_fn=relabel_fn, is_hf_model=cfg.data.dlr.is_hf_model)
         test_dataset = SatelliteDataset(X_test, masks=None, transform=val_tf, is_test=True, is_hf_model=cfg.data.dlr.is_hf_model)
 
     """num_classes = 20  # or whatever you set in the model

@@ -2,16 +2,15 @@ import os
 import cv2
 import sys
 import numpy as np
+from pathlib import Path
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../")))
-from albumentations.pytorch import ToTensorV2
-from transformers import SegformerImageProcessor
 from utilities import utils
 from datasets.satellite_data import SatelliteDataset
+from aerial_seg_lab.data.ontologies import SKYSCAPES_DENSE_20
 from utilities.config_loader import load_config
 cfg = load_config("config.yaml")
 
-processor = SegformerImageProcessor.from_pretrained("nvidia/segformer-b2-finetuned-ade-512-512")
 patch_size, overlap = 512, 0.5
 from utilities.augmentation import (build_aug_from_cfg)
 
@@ -76,15 +75,62 @@ def patchify_image_or_masks(image_mask: np.ndarray, patch_size, overlap: float):
     return patches, (H, W)
 
 
+def _index_files_by_stem(directory, allowed_suffixes):
+    """Return files keyed by stem and reject ambiguous duplicate identifiers."""
+
+    directory = Path(directory)
+    if not directory.is_dir():
+        raise FileNotFoundError(f"Dataset directory not found: {directory}")
+
+    allowed_suffixes = {suffix.lower() for suffix in allowed_suffixes}
+    indexed = {}
+    for path in sorted(directory.iterdir()):
+        if not path.is_file() or path.suffix.lower() not in allowed_suffixes:
+            continue
+        if path.stem in indexed:
+            raise ValueError(
+                f"Duplicate sample identifier {path.stem!r} in {directory}: "
+                f"{indexed[path.stem].name!r} and {path.name!r}"
+            )
+        indexed[path.stem] = path
+
+    if not indexed:
+        raise ValueError(f"No supported files found in {directory}")
+    return indexed
+
+
+def _paired_image_mask_paths(image_dir, mask_dir):
+    images = _index_files_by_stem(image_dir, {".jpg", ".jpeg", ".png"})
+    masks = _index_files_by_stem(mask_dir, {".png", ".tif", ".tiff"})
+
+    image_ids = set(images)
+    mask_ids = set(masks)
+    missing_masks = sorted(image_ids - mask_ids)
+    missing_images = sorted(mask_ids - image_ids)
+    if missing_masks or missing_images:
+        raise ValueError(
+            "Image/mask identifiers do not match. "
+            f"Missing masks for: {missing_masks[:10]}; "
+            f"missing images for: {missing_images[:10]}"
+        )
+
+    return [(str(images[sample_id]), str(masks[sample_id])) for sample_id in sorted(image_ids)]
+
+
 def load_folder(image_dir, mask_dir=None, patchify_enabled:bool=True):
-    images = sorted([os.path.join(image_dir, f) for f in os.listdir(image_dir) if f.endswith('.jpg') or f.endswith('.png')])
     X, y = [], []
     if mask_dir:
-        masks = sorted([os.path.join(mask_dir, f) for f in os.listdir(mask_dir) if f.endswith('.png')])
-        for img_path, mask_path in zip(images, masks):
-            img = cv2.imread(img_path).astype(np.uint8)
+        pairs = _paired_image_mask_paths(image_dir, mask_dir)
+        for img_path, mask_path in pairs:
+            img = cv2.imread(img_path)
+            if img is None:
+                raise FileNotFoundError(f"Image not found or unreadable: {img_path}")
+            img = img.astype(np.uint8)
             img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-            mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE).astype(np.uint8)
+            mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
+            if mask is None:
+                raise FileNotFoundError(f"Mask not found or unreadable: {mask_path}")
+            mask = mask.astype(np.uint8)
 
             unique_classes = np.unique(mask)
             #print(f"{os.path.basename(mask_path)} → Classes present: {unique_classes}")
@@ -102,8 +148,13 @@ def load_folder(image_dir, mask_dir=None, patchify_enabled:bool=True):
 
         return X, y
     else:
-        for img_path in images:
+        images = _index_files_by_stem(image_dir, {".jpg", ".jpeg", ".png"})
+        for sample_id in sorted(images):
+            img_path = str(images[sample_id])
             img = cv2.imread(img_path)
+            if img is None:
+                raise FileNotFoundError(f"Image not found or unreadable: {img_path}")
+            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
             if patchify_enabled:
                 image_p, _ = patchify_image_or_masks(img, patch_size, overlap)
                 X.extend(image_p)
@@ -137,10 +188,7 @@ def load_data_dlr(base_dir, dataset_type="SS_Dense", model_name="Mask2former"):
     )"""
     ## relabel 1–20 → 0–19, and 0 → 255 (ignored)
     def relabel_fn(mask):
-        relabeled = np.full_like(mask, 255, dtype=np.int64)  # default to ignore index
-        valid = (mask >= 1) & (mask <= 20)
-        relabeled[valid] = mask[valid] - 1  # remap 1–20 → 0–19
-        return relabeled
+        return SKYSCAPES_DENSE_20.remap_raw_mask(mask)
 
     if model_name.lower() == "mask2former":
         train_dataset = SatelliteDataset(X_train, y_train, transform=train_tf, relabel_fn=relabel_fn, is_hf_model=True)

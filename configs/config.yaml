@@ -1,32 +1,32 @@
 project:
   name: "computerVisionBach-segmentation"
-  dataset: "DLR"     # one of: ["flair", "dlr"]
+  dataset: "flair"     # one of: ["flair", "dlr"]
   description: "Config for segmentation training"
   version: 1.0
 
 model:
-  name: "Unet"             # e.g., "unet_resnet101", "DeepLabV3+", "SegFormer", "Mask2Former", "UPerNet", "FPN", "UnetPP", "UNet"
-  num_classes: 20
+  name: "unet"             # e.g., "unet_resnet101", "DeepLabV3+", "SegFormer", "Mask2Former", "UPerNet", "FPN", "UnetPP", "UNet"
+  num_classes: 12
   ignore_class_index: 255
   patch_size: 512
   overlap: 0.5
   patchify_enabled: true
 
   smp:
-    encoder_name: "resnet50"
-    encoder_weights: "imagenet"
+    encoder_name: "february_2026"
+    encoder_weights: "trial"
     in_channels: 3
     encoder_output_stride: 16
 
   hf:
     checkpoint:
       segformer:   "nvidia/segformer-b2-finetuned-ade-512-512" # or "nvidia/segformer-b5-finetuned-ade-640-640"
-      mask2former: "facebook/mask2former-swin-large-ade-semantic"
+      mask2former: "facebook/mask2former-swin-small-ade-semantic"  #"facebook/mask2former-swin-small-ade-semantic"
       upernet:     "openmmlab/upernet-swin-small"
     processor:
       reduce_labels: false
       do_rescale: true
-      do_normalize: false
+      do_normalize: true
       do_resize: false
     options:
       reinit_decoder: false
@@ -38,15 +38,15 @@ model:
 
 
 training:
-  batch_size: 26
+  batch_size: 12
   num_epochs: 60
-  learning_rate: 1e-4 # Unet/resnet and deeplabv3+ [3e-4 - 1e-3], Mask2former/Upernet [6e-5 – 1e-4]
+  learning_rate: 0.0004 # Unet/resnet and deeplabv3+ [3e-4 - 1e-3], Mask2former/Upernet [6e-5 – 1e-4]
   random_seed: 42
   patience: 12           # early stopping on mIoU
   weight_decay: 0.0004
   betas: [0.9, 0.999]
   num_reconstructions: 4
-  num_workers: 0
+  num_workers: 4
   pin_memory: true
   scheduler:
     type: "cosine"       #"ReduceLROnPlateau"
@@ -59,7 +59,7 @@ training:
     eta_min: 0.0          # final LR at the end of cosine
     warmup_start_factor: 0.1  # start at 10% of base LR (optional)
   optimizer:
-    type: "Adam"
+    type: "AdamW"
     weight_decay: 0.0
 
 ########################################################################################
@@ -70,20 +70,20 @@ data:
   dlr:
     root_dir: "/home/ryqc/projects/datasets/SkyScapes/ZIP"
     rare_class_ids: []
-    use_processor: false
-    is_hf_model: false
+    use_processor: true
+    is_hf_model: true
 
 
   # FLAIR Dataset
   flair:
-    base_dir: "/home/ryqc/projects/datasets/FLAIR"
-    train_csv: "/home/ryqc/projects/datasets/FLAIR/cleaned-train01.csv"
-    val_csv:   "/home/ryqc/projects/datasets/FLAIR/cleaned-test01.csv"
-    test_csv:  "/home/ryqc/projects/datasets/FLAIR/cleaned-test01.csv"
+    base_dir: "/mnt/tmp/datasets/FLAIR/"
+    train_csv: "/mnt/tmp/datasets/FLAIR/cleaned-train01.csv"
+    val_csv:   "/mnt/tmp/datasets/FLAIR/cleaned-test01.csv"
+    test_csv:  "/mnt/tmp/datasets/FLAIR/cleaned-test01.csv"
     used_labels: ...
     rare_class_ids: ...
     use_processor: false
-    is_hf_model: false
+    is_hf_model: true
 
 pretrained_processors:
   segformer: "nvidia/segformer-b2-finetuned-ade-512-512"
@@ -193,13 +193,12 @@ checkpoints:
     unet: "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/segmentation/checkpoints/dlr/unet_resnet101/enc-resnet101_w-imagenet/unet_resnet101_dlr_2025-11-18_13-17-27.pth"
     deeplabv3+: "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/segmentation/checkpoints/dlr/DeepLabV3+/enc-resnet101_w-imagenet/DeepLabV3+_dlr_2025-11-18_13-38-31.pth"
     upernet: "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/segmentation/checkpoints/dlr/UPerNet/enc-upernetlarge_w-ade/UPerNet_dlr_2025-11-18_17-51-33_hf"
-    unet_resnet: "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/segmentation/checkpoints/dlr/Unet/enc-resnet101_w-imagenet/Unet_dlr_2025-11-24_18-52-55.pth"
+    unet_resnet:  "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/segmentation/checkpoints/dlr/Unet/enc-resnet101_w-imagenet/Unet_dlr_2025-11-24_18-52-55.pth" #"/home/ryqc/projects/segmentation_experiments/experiments_bachelor/segmentation/checkpoints/dlr/Unet/enc-resnet101_w-imagenet/Unet_dlr_2026-02-12_12-06-00.pth"
     mask2former: "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/segmentation/checkpoints/dlr/Mask2Former/enc-m2mlarge_w-ade/Mask2Former_dlr_2025-11-18_17-46-02_hf"
 
   FLAIR:
     unet: ""
-    deeplabv3+: "/home/ryqc/data/Machine-Deep-Learning-Center/computerVisionBach/models/Unet_SS/checkpoints/deeplabv3+_model_flair_deeplabv3+.pth"
-    upernet: ""
-    unet_resnet: "/home/ryqc/Downloads/unet_resnet34_model_flair_unet_resnet34"
-    mask2former: "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/segmentation/checkpoints/flair/Mask2Former/enc-last_trial_w-ade20k/Mask2Former_flair_2025-11-22_18-48-24_hf"
-
+    deeplabv3+: "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/checkpoints/flair/DeepLabV3+/enc-resnet50_w-imagenet/DeepLabV3+_flair_2025-11-21_03-55-43.pth"
+    upernet: "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/checkpoints/flair/UPerNet/enc-swin_upernet_w-12_classes/UPerNet_flair_2025-09-09_08-52-22_hf"
+    unet_resnet: "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/checkpoints/flair/UNet/enc-resnet50_w-imagenet/UNet_flair_2025-09-06_01-35-44.pth"
+    mask2former: "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/checkpoints/flair/mask2former/enc-Swin_AKD20k_w-70_12_flair/mask2former_flair_2025-09-02_14-10-47_hf"

@@ -3,13 +3,13 @@ import csv
 import sys
 import numpy as np
 
-os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../")))
 
 from utilities.augmentation import build_aug_from_cfg
 from typing import Tuple, List, Optional
 from datasets.flair_dataset import FlairDataset
 from utilities.utils import load_config
+from aerial_seg_lab.data.ontologies import FLAIR_12
 cfg = load_config("config.yaml")
 aug = cfg.augmentation
 model_name = cfg.model.name.lower()
@@ -69,10 +69,7 @@ def prepare_datasets_from_csvs(
         Keeps only class labels 1 to 12 from the original FLAIR dataset,
         and remaps them to 0 to 11. All other pixels are mapped to 255 (ignore index).
         """
-        relabeled = np.full_like(mask, 255, dtype=np.uint8)
-        for i in range(1, 13):
-            relabeled[mask == i] = i - 1
-        return relabeled
+        return FLAIR_12.remap_raw_mask(mask)
 
     train_dataset = FlairDataset(train_imgs, train_masks, transform=train_tf, relabel_fn=relabel_fn_12, allowed_labels=tuple(range(12)), use_processor=cfg.data.flair.use_processor, is_hf_model=cfg.data.flair.is_hf_model)
     val_dataset = FlairDataset(val_imgs, val_masks,transform=val_tf, relabel_fn=relabel_fn_12, allowed_labels=tuple(range(12)), use_processor=cfg.data.flair.use_processor, is_hf_model=cfg.data.flair.is_hf_model)
@@ -81,7 +78,15 @@ def prepare_datasets_from_csvs(
         test_pairs = load_csv(test_csv_path)
         test_pairs = [(resolve_path(img), resolve_path(mask)) for img, mask in test_pairs]
         test_imgs, test_masks = zip(*test_pairs)
-        test_dataset = FlairDataset(test_imgs, test_masks, transform=None)
+        test_dataset = FlairDataset(
+            test_imgs,
+            test_masks,
+            transform=val_tf,
+            relabel_fn=FLAIR_12.remap_raw_mask,
+            allowed_labels=tuple(range(FLAIR_12.num_classes)),
+            use_processor=cfg.data.flair.use_processor,
+            is_hf_model=cfg.data.flair.is_hf_model,
+        )
 
     else:
         test_dataset = None

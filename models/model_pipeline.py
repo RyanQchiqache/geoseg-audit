@@ -1,11 +1,6 @@
 import copy
 import os
 import sys
-os.environ["HF_HUB_OFFLINE"] = "1"
-os.environ["NO_ALBUMENTATIONS_UPDATE"] = "1"
-os.environ["CUDA_VISIBLE_DEVICES"] = "0"
-os.environ["CUDA_LAUNCH_BLOCKING"] = "1"
-os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../")))
 from tqdm import tqdm
 from loguru import logger
@@ -129,7 +124,7 @@ def train_one_epoch(model, dataloader, criterion, optimizer, device, processor=N
                                          segmentation_maps=list(masks),
                                          return_tensors="pt")
 
-                # utilities.info_images_before_training(images, processor)
+                utils.info_images_before_training(images, processor)
 
                 batch_inputs = {k: (v.to(device) if isinstance(v, torch.Tensor)
                                     else [t.to(device) for t in v])
@@ -231,7 +226,18 @@ def train_and_evaluate(model_name, train_dataset, val_dataset, test_dataset, dev
 
     train_loader = DataLoader(train_dataset, batch_size=cfg.training.batch_size, shuffle=True, num_workers=2, pin_memory=True)
     val_loader = DataLoader(val_dataset, batch_size=cfg.training.batch_size, shuffle=False, num_workers=2, pin_memory=True)
-    test_loader = DataLoader(test_dataset, batch_size=cfg.training.batch_size, shuffle=False, num_workers=2, pin_memory=True)
+    test_has_labels = test_dataset is not None and getattr(test_dataset, "masks", None) is not None
+    test_loader = (
+        DataLoader(
+            test_dataset,
+            batch_size=cfg.training.batch_size,
+            shuffle=False,
+            num_workers=2,
+            pin_memory=True,
+        )
+        if test_has_labels
+        else None
+    )
     images, masks = next(iter(train_loader))
     # for looking at some label mismatch in 10 iterations for debugging
     """print("Image range:", images.min().item(), images.max().item())
@@ -320,16 +326,20 @@ def train_and_evaluate(model_name, train_dataset, val_dataset, test_dataset, dev
 
     eval_processor = processor
 
-    test_metrics = evaluate(
-        model, test_loader, device, writer=writer, epoch=None,
-        num_classes=cfg.model.num_classes, ignore_index=cfg.model.ignore_class_index,
-        rare_class_ids=rare_class_ids, processor=eval_processor,
-        boundary_tolerance_px=3, log_prefix="Test",
-    )
-    logger.info(
-        f" Test mIoU={test_metrics['mIoU_macro']:.4f} | BF1={test_metrics['BoundaryF1']:.4f} | OA={test_metrics['OA_micro']:.4f}")
-
-    visualisation.visualize_prediction(model, test_loader, device)
+    if test_loader is not None:
+        test_metrics = evaluate(
+            model, test_loader, device, writer=writer, epoch=None,
+            num_classes=cfg.model.num_classes, ignore_index=cfg.model.ignore_class_index,
+            rare_class_ids=rare_class_ids, processor=eval_processor,
+            boundary_tolerance_px=3, log_prefix="Test",
+        )
+        logger.info(
+            f" Test mIoU={test_metrics['mIoU_macro']:.4f} | BF1={test_metrics['BoundaryF1']:.4f} | OA={test_metrics['OA_micro']:.4f}")
+    else:
+        logger.info(
+            "No labeled test dataset was supplied; skipping test metrics. "
+            "Use the prediction workflow for unlabeled test imagery."
+        )
 
     if created_writer:
         writer.close()

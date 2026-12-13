@@ -5,6 +5,7 @@ from loguru import logger
 import torch
 import torch.nn.functional as F
 from torchmetrics.classification import MulticlassJaccardIndex, MulticlassAccuracy
+import numpy as np
 
 
 def evaluate(
@@ -76,7 +77,6 @@ def evaluate(
     total_images = 0
     total_forward_time_s = 0.0
 
-    import numpy as np
 
     IMAGENET_MEAN = torch.tensor([0.485, 0.456, 0.406], device=device).view(1, 3, 1, 1)
     IMAGENET_STD = torch.tensor([0.229, 0.224, 0.225], device=device).view(1, 3, 1, 1)
@@ -92,7 +92,7 @@ def evaluate(
             return model(images)
 
         # If your dataset normalized tensors, de-normalize to [0,1] for HF processor
-        imgs = images
+        """imgs = images
         if imgs.min() < 0 or imgs.max() > 1:
             imgs = imgs * IMAGENET_STD + IMAGENET_MEAN
         imgs = (imgs.clamp(0, 1) * 255).to(torch.uint8).permute(0, 2, 3, 1).cpu().numpy()  # N,H,W,C uint8
@@ -100,6 +100,22 @@ def evaluate(
         # Build inputs (no segmentation_maps during eval)
         inputs = processor(images=list(imgs), return_tensors="pt")
         inputs = {k: (v.to(device) if isinstance(v, torch.Tensor) else v) for k, v in inputs.items()}
+
+        outputs = model(**inputs)"""
+        # HF mode: always feed uint8 HWC to processor, no manual normalization
+        imgs = images.detach().cpu()
+        imgs = imgs.permute(0, 2, 3, 1)  # BCHW -> BHWC
+        imgs = imgs.numpy()
+
+        # if ToTensorV2 gave [0,1] float, convert to uint8
+        if imgs.dtype != np.uint8:
+            mx = imgs.max()
+            if mx <= 1.5:
+                imgs = imgs * 255.0
+            imgs = np.clip(imgs, 0, 255).astype(np.uint8)
+
+        inputs = processor(images=list(imgs), return_tensors="pt")
+        inputs = {k: v.to(device) for k, v in inputs.items()}
 
         outputs = model(**inputs)
 

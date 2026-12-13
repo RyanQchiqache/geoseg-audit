@@ -125,7 +125,7 @@ def load_weights_into_model(
         bundle = load_model(
             model_name="mask2former",
             num_classes=num_classes,
-            ckpt_path=ckpt_path,  # ✅ LOAD YOUR FINETUNED HF CHECKPOINT
+            ckpt_path=ckpt_path,
             device=device,
         )
 
@@ -384,22 +384,16 @@ def run_all_evaluations(
         log_prefix="FLAIR→FLAIR",
     )
 
-    if proc is not None:
-        logger.info(
-            "Skipping shared-label evaluation for Mask2Former "
-            "(no access to per-class logits)."
-        )
-    else:
+    results["FLAIR→DLR"] = evaluate(
+        model=model,
+        dataloader=dlr_loader,
+        device=device,
+        num_classes=12,  # FLAIR-trained model predicts 12 classes
+        ignore_index=IGNORE_INDEX,
+        processor=proc,
+        log_prefix="FLAIR→DLR",
+    )
 
-        results["FLAIR→DLR(shared)"] = evaluate(
-            model=model,
-            dataloader=dlr_shared_loader,
-            device=device,
-            num_classes=NUM_SHARED_CLASSES,
-            ignore_index=IGNORE_INDEX,
-            collapse_fn=lambda x: collapse_logits_to_shared(x, FLAIR_TO_SHARED),
-            log_prefix="FLAIR→DLR(shared)",
-        )
     # ---- (B) DLR-trained weights
     model, proc = load_weights_into_model(
         model_name=model_name,
@@ -418,22 +412,15 @@ def run_all_evaluations(
         log_prefix="DLR→DLR",
     )
 
-    if proc is not None:
-        logger.info(
-            "Skipping shared-label evaluation for Mask2Former "
-            "(no access to per-class logits)."
-        )
-    else:
-        results["DLR→FLAIR(shared)"] = evaluate(
-            model=model,
-            dataloader=flair_shared_loader,
-            device=device,
-            num_classes=NUM_SHARED_CLASSES,
-            ignore_index=IGNORE_INDEX,
-            collapse_fn=lambda x: collapse_logits_to_shared(x, DLR_TO_SHARED),
-            log_prefix="DLR→FLAIR(shared)",
-        )
-
+    results["DLR→FLAIR"] = evaluate(
+        model=model,
+        dataloader=flair_loader,
+        device=device,
+        num_classes=20,  # DLR-trained model predicts 20 classes
+        ignore_index=IGNORE_INDEX,
+        processor=proc,
+        log_prefix="DLR→FLAIR",
+    )
 
     # ---- Save metrics (optional)
     if save_json_path:
@@ -443,42 +430,6 @@ def run_all_evaluations(
 
     return results
 
-# ======================================================================
-# CKA
-# ========================================================================
-def register_forward_hook():
-    pass
-
-def linear_cka(X, Y):
-    X = X - X.mean(0, keepdim=True)
-    Y = Y - Y.mean(0, keepdim=True)
-
-    HSIC = torch.norm(X.T @ Y, p='fro') ** 2
-    normX = torch.norm(X.T @ X, p='fro')
-    normY = torch.norm(Y.T @ Y, p='fro')
-
-    return (HSIC / (normX * normY)).item()
-
-def extract_features(model, dataloader, device, layer_name, max_batches=10):
-    feats = []
-
-    handle = register_forward_hook(model, layer_name, feats)
-
-    model.eval()
-    with torch.no_grad():
-        for i, (x, _) in enumerate(dataloader):
-            if i >= max_batches:
-                break
-            x = x.to(device)
-            _ = model(x)
-
-    handle.remove()
-
-    # [B, C, H, W] → [N, C]
-    feats = torch.cat(feats, dim=0)
-    feats = feats.flatten(2).transpose(1, 2).reshape(-1, feats.shape[1])
-    return feats
-
 
 if __name__ == "__main__":
     cfg = load_config("config.yaml")
@@ -487,7 +438,7 @@ if __name__ == "__main__":
     CKPTS = {
         "DLR": {
             "mask2former": "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/segmentation/checkpoints/dlr/Mask2Former/enc-m2mlarge_w-ade/Mask2Former_dlr_2025-11-18_17-46-02_hf",
-            "unet": "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/segmentation/checkpoints/dlr/Unet/enc-resnet101_w-imagenet/Unet_dlr_2025-11-24_18-52-55.pth",
+            "unet": "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/segmentation/checkpoints/dlr/Unet/enc-resnet101_w-imagenet/Unet_dlr_2026-02-12_12-06-00.pth", #"/home/ryqc/projects/segmentation_experiments/experiments_bachelor/segmentation/checkpoints/dlr/Unet/enc-resnet101_w-imagenet/Unet_dlr_2025-11-24_18-52-55.pth",
         },
         "FLAIR": {
             "mask2former": "/home/ryqc/projects/segmentation_experiments/experiments_bachelor/checkpoints/flair/mask2former/enc-Swin_AKD20k_w-70_12_flair/mask2former_flair_2025-09-02_14-10-47_hf",

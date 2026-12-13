@@ -101,7 +101,7 @@ def _build_mask2former(
     hf_name=None,
     ignore_index=255,
     reinit_decoder: bool = False,
-    freeze_backbone: bool = True,
+    freeze_backbone: bool = False,
     **_,
 ):
     model_ckpt = hf_name or "facebook/mask2former-swin-base-ade-semantic"
@@ -295,9 +295,10 @@ def build_model(
     model, processor = builder(num_classes=num_classes, device=device, **kwargs)
 
     # --- Verification (generic)
-    frozen = sum(1 for p in model.parameters() if not p.requires_grad)
-    trainable = sum(1 for p in model.parameters() if p.requires_grad)
-    logger.info(f"Params — frozen: {frozen}, trainable: {trainable}")
+    frozen = sum(p.numel() for p in model.parameters() if not p.requires_grad)
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+
+    logger.info(f"Params — frozen: {frozen / 1e6:.2f}M, trainable: {trainable / 1e6:.2f}M")
 
     # Optional spot-checks (only for Mask2Former)
     if key == "mask2former":

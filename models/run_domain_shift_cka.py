@@ -533,14 +533,7 @@ def run_one_direction(
     )
 
     # --- native eval (cross-domain, informative only; label spaces mismatch makes it not paper-grade)
-    cross_native = evaluate_native(
-        model=model,
-        dataloader=target_loader_native,
-        num_classes=num_classes_source,
-        device=device,
-        processor=proc,
-        log_prefix=f"{source_domain}→OTHER(native)",
-    )
+    cross_native = {"note": "Skipped: native label spaces mismatch (FLAIR vs DLR)."}
 
     # --- shared-label eval (paper-grade cross-domain mIoU)
     # in-domain shared (optional but can be useful)
@@ -573,6 +566,14 @@ def run_one_direction(
         pool=scfg.cka_pool,
     )
 
+    save_qualitative_results(
+        model=model,
+        model_name=model_name,
+        dataloader=target_loader_shared,  # See how it handles the other domain
+        device=device,
+        out_dir=os.path.join("outputs", "visuals", f"{model_name}_{source_domain}")
+    )
+
     return {
         "meta": meta,
         "eval": {
@@ -596,6 +597,19 @@ def print_model_layers(model_name: str, ckpt_path: str, num_classes: int, device
         for n in names[-50:]:
             print(n)
 
+def prepare_for_display(img_tensor, model_name):
+    img = img_tensor.cpu()
+
+    if model_name.lower() == "unet":
+        mean = torch.tensor([0.485, 0.456, 0.406]).view(3,1,1)
+        std  = torch.tensor([0.229, 0.224, 0.225]).view(3,1,1)
+        img = img * std + mean
+        img = img.clamp(0,1)
+    else:
+
+        img = (img - img.min()) / (img.max() - img.min() + 1e-8)
+
+    return img.permute(1,2,0).numpy()
 
 def plot_cka_stability(json_path, save_path="outputs/cka_stability_plot.pdf"):
     with open(json_path, "r") as f:
@@ -606,7 +620,8 @@ def plot_cka_stability(json_path, save_path="outputs/cka_stability_plot.pdf"):
 
     for study_name, results in data.items():
         layers = results["layers"]
-        depths = [l["depth"] for l in layers]
+        n_layers = len(layers)
+        depths = [l["depth"] / (n_layers - 1) for l in layers]
         cka_values = [l["cka"] for l in layers]
 
         plt.plot(depths, cka_values, styles.get(study_name, 'o-'), label=study_name, markersize=8)
@@ -623,7 +638,7 @@ def plot_cka_stability(json_path, save_path="outputs/cka_stability_plot.pdf"):
     print(f"Plot saved to {save_path}")
 
 
-def save_qualitative_results(model, dataloader, device, out_dir, num_samples=5):
+def save_qualitative_results(model,model_name, dataloader, device, out_dir, num_samples=5):
     import matplotlib.pyplot as plt
     os.makedirs(out_dir, exist_ok=True)
     model.eval()
@@ -641,8 +656,8 @@ def save_qualitative_results(model, dataloader, device, out_dir, num_samples=5):
             # Plotting
             fig, ax = plt.subplots(1, 3, figsize=(15, 5))
             # Image (Normalize if needed)
-            img_display = image[0].permute(1, 2, 0).cpu().numpy()
-            ax[0].imshow((img_display - img_display.min()) / (img_display.max() - img_display.min()))
+            img_display = prepare_for_display(image[0], model_name)
+            ax[0].imshow(img_display)
             ax[0].set_title("Input Image (Target Domain)")
 
             # Ground Truth
@@ -666,9 +681,9 @@ def main():
     parser.add_argument("--print-layers", choices=["unet", "mask2former"], help="Print named_modules for debugging hooks.")
     parser.add_argument("--domain", choices=["FLAIR", "DLR"], default="FLAIR", help="Domain for --print-layers.")
     parser.add_argument("--outdir", default="outputs", help="Output directory.")
-    parser.add_argument("--eval-bs", type=int, default=4)
-    parser.add_argument("--cka-bs", type=int, default=2)
-    parser.add_argument("--cka-batches", type=int, default=10)
+    parser.add_argument("--eval-bs", type=int, default=12)
+    parser.add_argument("--cka-bs", type=int, default=4)
+    parser.add_argument("--cka-batches", type=int, default=25)
     args = parser.parse_args()
 
     seed_everything(42)
@@ -738,10 +753,10 @@ def main():
 
     # Mask2Former: these are placeholders; you MUST confirm via --print-layers mask2former --domain FLAIR/DLR.
     LAYERS_MASK2FORMER = [
-        "model.pixel_level_module.encoder.model.backbone.stage1",
-        "model.pixel_level_module.encoder.model.backbone.stage2",
-        "model.pixel_level_module.encoder.model.backbone.stage3",
-        "model.pixel_level_module.encoder.model.backbone.stage4",
+        "model.pixel_level_module.encoder.encoder.layers.0",
+        "model.pixel_level_module.encoder.encoder.layers.1",
+        "model.pixel_level_module.encoder.encoder.layers.2",
+        "model.pixel_level_module.encoder.encoder.layers.3",
     ]
 
     if args.print_layers:
@@ -848,6 +863,32 @@ def main():
         c = results[key]["cka"]["cka_mean"]
         miou_shared = ed["cross_domain_shared"].get("mIoU_macro", float("nan"))
         logger.info(f"{key:18s}  shared mIoU={miou_shared:.4f}  meanCKA={c:.4f}")
+
+    try:
+        plot_cka_stability(os.path.join(args.outdir, "cka.json"),
+                           save_path=os.path.join(args.outdir, "cka_stability_plot.pdf"))
+        logger.info("CKA stability plot generated.")
+    except Exception as e:
+        logger.error(f"Failed to plot CKA: {e}")
+
+    try:
+        model_vis, _, _ = load_any_model(
+            model_name="mask2former",
+            ckpt_path=CKPTS["DLR"]["mask2former"],
+            num_classes=20,
+            device=device,
+        )
+
+        save_qualitative_results(
+            model=model_vis,
+            model_name="mask2former",
+            dataloader=flair_loader_eval,
+            device=device,
+            out_dir=os.path.join(args.outdir, "visual_samples")
+        )
+
+    except Exception as e:
+        logger.info("Qualitative save skipped (standard loaders needed).")
 
     logger.success("Done.")
 

@@ -1,4 +1,36 @@
-# Benchmarking State-of-the-Art Semantic Segmentation Models for Urban and Off-Road Aerial Imagery
+# Aerial Seg Lab
+
+An educational and reproducible framework for aerial semantic segmentation, growing from the bachelor thesis **Benchmarking State-of-the-Art Semantic Segmentation Models for Urban and Off-Road Aerial Imagery**.
+
+> **Development status:** pre-alpha. The thesis implementation remains available while its stable components are migrated into the tested `aerial_seg_lab` package. Do not treat legacy cross-domain metrics as publication-ready until they use the versioned shared-ontology protocol.
+
+## Framework foundation
+
+The first framework slice provides validated FLAIR-12, SkyScapes-Dense-20, and shared three-class ontologies; portable experiment configuration; and environment/configuration diagnostics.
+
+```bash
+pip install -e .
+aerial-seg doctor
+aerial-seg ontology list
+aerial-seg ontology show flair-12
+aerial-seg config validate configs/examples/flair_unet.yaml
+```
+
+Run the foundation tests:
+
+```bash
+PYTHONPATH=src:. python -m unittest discover -s tests -v
+```
+
+Project plans and current status:
+
+- [Repository audit](docs/REPOSITORY_AUDIT.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Phase 0 status](docs/PHASE_0_STATUS.md)
+- [Shared ontology protocol](docs/SHARED_ONTOLOGY_PROTOCOL.md)
+- [Scientific and community plan](docs/SCIENTIFIC_COMMUNITY_PLAN.md)
+
+The framework code is licensed under [Apache-2.0](LICENSE). Dataset and model artifacts retain their own upstream terms.
 
 ## Introduction
 
@@ -62,6 +94,7 @@ source venv/bin/activate
 
 ```bash
 pip install -r requirements.txt
+pip install -e . --no-deps
 ```
 
 ### 4. Set Project Root

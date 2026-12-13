@@ -1,3 +1,5 @@
+import os
+
 import cv2
 import torch
 import rasterio
@@ -8,12 +10,19 @@ from typing import Optional, Tuple
 
 class SatelliteDataset(Dataset):
     def __init__(self, images, masks, rgb_to_class=None, patchify_enabled=False, patch_size=512, transform=None, relabel_fn=None, is_test=False, allowed_labels: Optional[Tuple[int]] = None, use_processor: bool = False, is_hf_model:bool = True):
+        if images is None or len(images) == 0:
+            raise ValueError("images must contain at least one sample")
+        if masks is not None and len(images) != len(masks):
+            raise ValueError(
+                f"image/mask count mismatch: {len(images)} images and {len(masks)} masks"
+            )
+
         self.images = images
         self.masks = masks
         self.rgb_to_class = rgb_to_class
         self.patchify_enabled = patchify_enabled
         self.patch_size = patch_size
-        self.from_paths = isinstance(images[0], str)
+        self.from_paths = isinstance(images[0], (str, os.PathLike))
         self.transform = transform
         self.relabel_fn = relabel_fn
         self.is_test = is_test
@@ -31,6 +40,10 @@ class SatelliteDataset(Dataset):
                 img = np.transpose(img, (1, 2, 0))
         else:
             img = cv2.imread(path, cv2.IMREAD_COLOR)
+
+            if img is None:
+                raise FileNotFoundError(f"Image not found or unreadable: {path}")
+            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
 
         img = img.astype(np.float32)
         return img

@@ -25,7 +25,7 @@ class FlairDataset(SatelliteDataset):
         15: (107, 113, 79),  # mixed
         16: (197, 220, 66),  # ligneous
         17: (153, 153, 255), # greenhouse
-        18: (0, 0, 0),       # other
+       18: (0, 0, 0),       # other
     }
 
     COLOR_TO_CLASS = utils.create_color_to_class(COLOR_MAP)

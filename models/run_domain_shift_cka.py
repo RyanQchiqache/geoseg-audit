@@ -5,7 +5,7 @@ Representation Stability under Domain Shift (CVPR Workshop-ready)
 What it runs (per checkpoint):
   1) In-domain evaluation (native label space)
   2) Cross-domain evaluation (native label space)  [optional / informative only]
-  3) Cross-domain evaluation (shared-label 4-class protocol)  [recommended]
+  3) Cross-domain evaluation (shared-label ontology protocol)  [recommended]
   4) Layer-wise representation stability via Linear CKA (label-agnostic)
 
 Studies:
@@ -58,33 +58,45 @@ def seed_everything(seed: int = 42) -> None:
 # Constants
 # -----------------------------
 IGNORE_INDEX = 255
-NUM_SHARED_CLASSES = 4
 
-# Shared classes (4-way):
-#  0: Building
-#  1: Impervious surface
-#  2: Vegetation
-#  3: Bare soil
-#
-# IMPORTANT:
-# Use ONE consistent mapping implementation.
-# Below relabelers must match your actual dataset label ids.
-# (I keep them exactly as you had in your snippet.)
+# Single source of truth for the shared ontology and native->shared mappings is
+# the reviewed, versioned definition in aerial_seg_lab.data (see
+# docs/SHARED_ONTOLOGY_PROTOCOL.md). These thin relabelers delegate to it so the
+# CKA study never re-declares its own label correspondence.
+import os as _os
+import sys as _sys
+_PROJECT_ROOT = _os.path.abspath(_os.path.join(_os.path.dirname(__file__), ".."))
+_SRC_DIR = _os.path.join(_PROJECT_ROOT, "src")
+if _SRC_DIR not in _sys.path:
+    _sys.path.insert(0, _SRC_DIR)
+
+from aerial_seg_lab.data.ontologies import SHARED_AERIAL_3
+from aerial_seg_lab.data.mappings import (
+    FLAIR_12_TO_SHARED_AERIAL_3 as _FLAIR_SHARED,
+    SKYSCAPES_DENSE_20_TO_SHARED_AERIAL_3 as _DLR_SHARED,
+)
+
+SHARED = SHARED_AERIAL_3
+NUM_SHARED_CLASSES = SHARED.num_classes
+
+
+def _mapping_for(domain: str):
+    return _FLAIR_SHARED if domain.upper() == "FLAIR" else _DLR_SHARED
+
+
 def relabel_dlr_to_shared(mask: np.ndarray) -> np.ndarray:
-    shared = np.full_like(mask, IGNORE_INDEX, dtype=np.int64)
-    shared[mask == 11] = 0                           # Building
-    shared[np.isin(mask, [2, 3, 4, 5, 19])] = 1       # Impervious
-    shared[np.isin(mask, [1, 20])] = 2                # Vegetation
-    shared[mask == 9] = 3                             # Bare soil
-    return shared
+    """Map raw DLR masks (files) into the shared ontology (target datasets)."""
+    return _DLR_SHARED.remap_raw_mask(mask)
+
 
 def relabel_flair_to_shared(mask: np.ndarray) -> np.ndarray:
-    shared = np.full_like(mask, IGNORE_INDEX, dtype=np.int64)
-    shared[mask == 1] = 0                             # Building
-    shared[mask == 3] = 1                             # Impervious
-    shared[np.isin(mask, [7, 10])] = 2                # Vegetation
-    shared[mask == 4] = 3                             # Bare soil
-    return shared
+    """Map raw FLAIR masks (files) into the shared ontology (target datasets)."""
+    return _FLAIR_SHARED.remap_raw_mask(mask)
+
+
+def train_pred_to_shared(domain: str, pred_native: np.ndarray) -> np.ndarray:
+    """Map a model's native train-ID predictions into the shared ontology."""
+    return _mapping_for(domain).remap_train_mask(pred_native)
 
 
 # -----------------------------
@@ -187,91 +199,29 @@ def evaluate_native(
     )
     return metrics
 
-def evaluate_shared(
-    *,
-    model,
-    dataloader_shared: DataLoader,
-    num_shared_classes: int,
-    device: torch.device,
-    processor=None,
-    log_prefix: str = "",
-) -> Dict[str, float]:
+
+def compute_iou_from_cm(
+    cm: np.ndarray,
+    lost_by_class: Optional[np.ndarray] = None,
+) -> Tuple[float, List[float]]:
+    """Compute macro mIoU and per-class IoU from a shared confusion matrix.
+
+    ``cm[true, pred]`` counts *mapped* predictions only. ``lost_by_class[c]``
+    counts retained-GT pixels of class c whose prediction was unmapped (a false
+    negative for class c). Lost pixels enter only class c's denominator (as
+    false negatives) and add zero false positives to any other class, so they
+    drive the true class's IoU to zero without distorting the others.
     """
-    Shared evaluation assumes dataloader yields masks already mapped to 0..num_shared-1 or IGNORE.
-    Model can still output native logits; your evaluate() must handle it.
-    If your evaluate() expects logits/classes match mask class space,
-    then you should adapt by (a) collapsing logits to shared or (b) predicting in shared.
-    For UNet (native logits): easiest approach is to perform "native evaluation on shared masks"
-    only if the prediction label space is already 0..num_shared-1 (it isn't).
-    So: for shared evaluation, we MUST either:
-      - collapse logits to shared (SMP), or
-      - skip for Mask2Former if no access to per-class logits (your earlier constraint).
-    Because your earlier pipeline already worked for UNet shared, keep your existing approach there.
-    Here we provide an explicit collapse path for SMP models; for Mask2Former we skip with reason.
-    """
-    from models.evaluation import evaluate
-    # If your evaluate supports a "logits_postprocess_fn", use it.
-    # If not, you need to implement a small custom eval loop.
-    #
-    # I implement a safe custom shared-eval loop here for SMP models,
-    # and skip Mask2Former unless you implement per-class logits extraction.
-    is_mask2former = hasattr(model, "config") and getattr(model.config, "model_type", "") == "mask2former"
-    if is_mask2former:
-        return {
-            "mIoU_macro": float("nan"),
-            "BoundaryF1": float("nan"),
-            "note": "Skipped shared-label eval for Mask2Former: implement per-class logits access or prediction mapping."
-        }
-
-    # custom eval loop: compute confusion matrix for shared classes
-    model.eval()
-    cm = torch.zeros((num_shared_classes, num_shared_classes), dtype=torch.int64)
-    total_ignore = 0
-
-    @torch.no_grad()
-    def _update_cm(pred: torch.Tensor, gt: torch.Tensor):
-        nonlocal cm, total_ignore
-        # pred, gt: [B,H,W]
-        valid = gt != IGNORE_INDEX
-        total_ignore += int((~valid).sum().item())
-        pred = pred[valid]
-        gt = gt[valid]
-        if pred.numel() == 0:
-            return
-        k = num_shared_classes * gt + pred
-        binc = torch.bincount(k, minlength=num_shared_classes**2)
-        cm += binc.reshape(num_shared_classes, num_shared_classes).cpu()
-
-    for x, gt_shared in dataloader_shared:
-        x = x.to(device)
-        gt_shared = gt_shared.to(device).long()
-
-        logits = model(x)  # [B,C,H,W]
-        if logits.ndim != 4:
-            raise ValueError(f"[SHARED EVAL] Expected logits [B,C,H,W], got {type(logits)} shape={getattr(logits,'shape',None)}")
-
-        # Collapse to shared logits is model/dataset-specific.
-        # If your shared masks are derived from original datasets, you need a mapping from original classes -> shared.
-        # We cannot infer which mapping applies here (FLAIR or DLR) without context.
-        # Therefore: for shared evaluation, we assume the model is trained on SOURCE domain,
-        # and we use SOURCE mapping to collapse logits.
-        raise RuntimeError(
-            "Shared evaluation requires collapsing logits using a mapping "
-            "(orig class -> shared class) that depends on the model's training dataset. "
-            "Use the dedicated shared-eval function run_shared_eval() below."
-        )
-
-    # unreachable; cm used in run_shared_eval()
-    return {}
-
-
-def compute_iou_from_cm(cm: np.ndarray) -> Tuple[float, List[float]]:
-    # cm: [K,K] rows=gt, cols=pred
+    cm = np.asarray(cm)
+    if lost_by_class is None:
+        lost = np.zeros(cm.shape[0], dtype=np.int64)
+    else:
+        lost = np.asarray(lost_by_class).astype(np.int64)
     ious = []
     for k in range(cm.shape[0]):
         tp = cm[k, k]
         fp = cm[:, k].sum() - tp
-        fn = cm[k, :].sum() - tp
+        fn = cm[k, :].sum() - tp + lost[k]
         denom = tp + fp + fn
         iou = (tp / denom) if denom > 0 else np.nan
         ious.append(iou)
@@ -290,9 +240,14 @@ def run_shared_eval(
 ) -> Dict[str, Any]:
     model.eval()
     cm = torch.zeros((num_shared_classes, num_shared_classes), dtype=torch.int64)
+    # Unmapped predictions (native classes with no shared entry) are retained-GT
+    # pixels that the model got wrong: a false negative for their true class, and
+    # zero false positives for any other shared class. They are tracked separately
+    # so they never overflow the num_shared_classes x num_shared_classes matrix.
+    lost = torch.zeros(num_shared_classes, dtype=torch.int64)
 
-    # Select the correct relabel function based on training domain
-    relabel_fn = relabel_flair_to_shared if source_domain.upper() == "FLAIR" else relabel_dlr_to_shared
+    # Predictions are in the model's native train-space (0..11 or 0..19);
+    # train_pred_to_shared(source_domain, ...) maps them into the shared ontology.
 
     with torch.no_grad():
         for x, gt_shared in dataloader_shared:
@@ -310,18 +265,27 @@ def run_shared_eval(
                 logits = F.interpolate(outputs, size=gt_shared.shape[-2:], mode="bilinear", align_corners=False)
                 pred_native = torch.argmax(logits, dim=1)
 
-            # 2. Map native prediction to shared 4-class space
+            # 2. Map native (train-space) prediction into the shared ontology.
+            #    Mapped classes -> 0..num_shared-1; unmapped classes -> 255.
             pred_native_np = pred_native.cpu().numpy()
-            pred_shared = torch.from_numpy(relabel_fn(pred_native_np)).to(device)
+            pred_shared = torch.from_numpy(train_pred_to_shared(source_domain, pred_native_np)).to(device)
 
-            # 3. Update Confusion Matrix
+            # 3. Update counts. Only *mapped* predictions enter the confusion
+            #    matrix; unmapped ones (== ignore_index) are tallied per true
+            #    class so repeated pixels count correctly and the reshape is safe.
             valid = gt_shared != IGNORE_INDEX
-            k = num_shared_classes * gt_shared[valid] + pred_shared[valid]
+            mapped = valid & (pred_shared != IGNORE_INDEX)
+            k = num_shared_classes * gt_shared[mapped] + pred_shared[mapped]
             cm += torch.bincount(k, minlength=num_shared_classes ** 2).reshape(num_shared_classes,
                                                                                num_shared_classes).cpu()
+            lost += torch.bincount(gt_shared[valid & ~mapped], minlength=num_shared_classes).cpu()
 
-    miou, per_class = compute_iou_from_cm(cm.numpy())
-    return {"mIoU_macro": miou, "per_class_iou": per_class}
+    miou, per_class = compute_iou_from_cm(cm.numpy(), lost.numpy())
+    return {
+        "mIoU_macro": miou,
+        "per_class_iou": per_class,
+        "lost_pixels_by_class": lost.tolist(),
+    }
 
 # -----------------------------
 # CKA
@@ -461,7 +425,7 @@ def make_shared_dataset_from_flair(flair_val, *, is_hf_model: bool):
         imgs, masks,
         transform=None,
         relabel_fn=relabel_flair_to_shared,
-        allowed_labels=(0, 1, 2, 3),
+        allowed_labels=tuple(range(NUM_SHARED_CLASSES)),
         is_hf_model=is_hf_model,
     )
 

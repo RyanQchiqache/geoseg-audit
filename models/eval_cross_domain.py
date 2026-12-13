@@ -5,16 +5,13 @@ In-domain (original label spaces):
   1) FLAIR → FLAIR (12 classes)
   2) DLR   → DLR   (20 classes)
 
-Cross-domain (shared label space, 4 classes):
+Cross-domain (shared label space):
   3) FLAIR → DLR   (shared)
   4) DLR   → FLAIR (shared)
 
-Shared classes (4-way):
-  0: Building
-  1: Impervious surface
-  2: Vegetation
-  3: Bare soil
-Ignore index: 255
+The shared ontology and the native→shared mappings are the reviewed, versioned
+definitions in ``aerial_seg_lab.data`` (see docs/SHARED_ONTOLOGY_PROTOCOL.md).
+They are the single source of truth; this script no longer re-declares them.
 """
 
 from __future__ import annotations
@@ -37,25 +34,29 @@ from datasets.satellite_data import SatelliteDataset
 from transformers import PreTrainedModel
 from visualisation_app.universal_infer import load_model, get_processor
 
+# Ensure the in-repo `aerial_seg_lab` package (under src/) is importable when this
+# script is run directly (not installed via pip), independent of the CWD.
+import os as _os
+import sys as _sys
+_PROJECT_ROOT = _os.path.abspath(_os.path.join(_os.path.dirname(__file__), ".."))
+_SRC_DIR = _os.path.join(_PROJECT_ROOT, "src")
+if _SRC_DIR not in _sys.path:
+    _sys.path.insert(0, _SRC_DIR)
+
+from aerial_seg_lab.data.mappings import (
+    FLAIR_12_TO_SHARED_AERIAL_3,
+    SKYSCAPES_DENSE_20_TO_SHARED_AERIAL_3,
+)
+from aerial_seg_lab.data.ontologies import SHARED_AERIAL_3
+
 # =========================
-# Constants
+# Constants (sourced from the versioned shared ontology)
 # =========================
 IGNORE_INDEX = 255
-NUM_SHARED_CLASSES = 4
-# original_class_id -> shared_class_id
-FLAIR_TO_SHARED = {
-    1: 0,        # Building
-    3: 1,        # Impervious
-    7: 2, 10: 2, # Vegetation
-    4: 3,        # Bare soil
-}
-
-DLR_TO_SHARED = {
-    9: 0,                       # Building
-    0: 1, 1: 1, 2: 1, 3: 1, 4: 1, 17: 1,  # Impervious
-    0: 2, 18: 2,                # Vegetation
-    7: 3,                       # Bare soil
-}
+SHARED = SHARED_AERIAL_3
+FLAIR_SHARED = FLAIR_12_TO_SHARED_AERIAL_3
+DLR_SHARED = SKYSCAPES_DENSE_20_TO_SHARED_AERIAL_3
+NUM_SHARED_CLASSES = SHARED.num_classes
 
 
 
@@ -156,13 +157,16 @@ def load_weights_into_model(
 
 def collapse_logits_to_shared(
     logits: torch.Tensor,            # [B, C, H, W]
-    mapping: dict[int, int],
-    num_shared: int = 4,
+    mapping: "SharedLabelMapping",
 ) -> torch.Tensor:
     """
-    Collapse original-class logits into shared-class logits by summation.
+    Collapse original-class (train-space) logits into shared-class logits using
+    log-sum-exp so that probability mass is preserved per shared class. The
+    mapping (native -> shared train IDs) comes from the versioned shared
+    ontology, never from a local literal.
     """
     B, C, H, W = logits.shape
+    num_shared = mapping.target.num_classes
     shared_logits = torch.full(
         (B, num_shared, H, W),
         fill_value=-1e9,
@@ -170,7 +174,7 @@ def collapse_logits_to_shared(
         dtype=logits.dtype,
     )
 
-    for orig_cls, shared_cls in mapping.items():
+    for orig_cls, shared_cls in mapping.train_to_shared.items():
         shared_logits[:, shared_cls] = torch.logaddexp(
             shared_logits[:, shared_cls],
             logits[:, orig_cls],
@@ -267,20 +271,37 @@ def assert_eval_batch_shapes(model, dataloader: DataLoader, device: torch.device
 # Shared relabeling
 # =========================
 def relabel_dlr_to_shared(mask: np.ndarray) -> np.ndarray:
-    shared = np.full_like(mask, IGNORE_INDEX, dtype=np.int64)
-    shared[mask == 11] = 0                           # Building
-    shared[np.isin(mask, [2, 3, 4, 5, 19])] = 1       # Impervious
-    shared[np.isin(mask, [1, 20])] = 2                # Vegetation
-    shared[mask == 9] = 3                             # Bare soil
-    return shared
+    return DLR_SHARED.remap_raw_mask(mask)
 
 def relabel_flair_to_shared(mask: np.ndarray) -> np.ndarray:
-    shared = np.full_like(mask, IGNORE_INDEX, dtype=np.int64)
-    shared[mask == 1] = 0                             # Building
-    shared[mask == 3] = 1                             # Impervious
-    shared[np.isin(mask, [7, 10])] = 2                # Vegetation
-    shared[mask == 4] = 3                             # Bare soil
-    return shared
+    return FLAIR_SHARED.remap_raw_mask(mask)
+
+
+def shared_coverage(native_dataset, mapping) -> float:
+    """Fraction of valid native val pixels retained by a shared-ontology mapping.
+
+    ``native_dataset`` yields masks already in the model's *native train* space
+    (raw -> train is applied exactly once during preprocessing), so the only
+    conversion needed here is train -> shared via ``mapping.remap_train_mask``.
+    Applying a second raw-ID conversion would collapse legitimate classes to
+    ignore and under-report coverage. The result is pixel-weighted across the
+    whole split (retained pixels / valid pixels), with ignored ground truth
+    excluded from the denominator. It is the quantity that must be disclosed
+    alongside any cross-domain mIoU.
+    """
+
+    retained = 0
+    total_valid = 0
+    for i in range(len(native_dataset)):
+        sample = native_dataset[i]
+        if not isinstance(sample, (tuple, list)) or len(sample) < 2:
+            continue
+        train_mask = _to_numpy_mask(sample[1])
+        valid_mask = train_mask != mapping.source.ignore_index
+        shared = mapping.remap_train_mask(train_mask)
+        retained += int(((shared != mapping.target.ignore_index) & valid_mask).sum())
+        total_valid += int(valid_mask.sum())
+    return retained / total_valid if total_valid else 0.0
 
 
 # =========================
@@ -343,7 +364,7 @@ def run_all_evaluations(
         flair_imgs, flair_masks,
         transform=None,
         relabel_fn=relabel_flair_to_shared,
-        allowed_labels=(0, 1, 2, 3),
+        allowed_labels=tuple(range(NUM_SHARED_CLASSES)),
         is_hf_model=True,
     )
     dlr_shared = SatelliteDataset(
@@ -355,6 +376,14 @@ def run_all_evaluations(
 
     assert_dataset_labels(flair_shared, valid_labels=range(NUM_SHARED_CLASSES), ignore_index=IGNORE_INDEX, name="FLAIR val (shared)")
     assert_dataset_labels(dlr_shared,   valid_labels=range(NUM_SHARED_CLASSES), ignore_index=IGNORE_INDEX, name="DLR val (shared)")
+
+    # Retained-pixel coverage of each native val split under the shared ontology.
+    # Cross-domain mIoU must never be compared without disclosing these numbers.
+    logger.info(
+        f"Shared-ontology coverage: FLAIR val = "
+        f"{shared_coverage(flair_val, FLAIR_SHARED):.4f}; "
+        f"DLR val = {shared_coverage(dlr_val, DLR_SHARED):.4f}"
+    )
 
     flair_shared_loader = DataLoader(flair_shared, batch_size=eval_batch_size, shuffle=False,
                                      num_workers=num_workers, pin_memory=pin_memory)
@@ -384,15 +413,22 @@ def run_all_evaluations(
         log_prefix="FLAIR→FLAIR",
     )
 
+    # Cross-domain: collapse the FLAIR-native logits into the shared ontology and
+    # compare against the DLR val split relabeled into the same shared ontology.
+    # Predictions and targets now share one label space (no cross-ontology IoU).
     results["FLAIR→DLR"] = evaluate(
         model=model,
-        dataloader=dlr_loader,
+        dataloader=dlr_shared_loader,
         device=device,
-        num_classes=12,  # FLAIR-trained model predicts 12 classes
+        num_classes=NUM_SHARED_CLASSES,
         ignore_index=IGNORE_INDEX,
         processor=proc,
+        collapse_fn=lambda logits: collapse_logits_to_shared(logits, FLAIR_SHARED),
         log_prefix="FLAIR→DLR",
     )
+    # Disclose the retained-pixel coverage of the *target* (DLR) split under the
+    # shared ontology; cross-domain mIoU must never be read without this number.
+    results["FLAIR→DLR"]["shared_coverage"] = shared_coverage(dlr_val, DLR_SHARED)
 
     # ---- (B) DLR-trained weights
     model, proc = load_weights_into_model(
@@ -412,15 +448,21 @@ def run_all_evaluations(
         log_prefix="DLR→DLR",
     )
 
+    # Cross-domain: collapse the DLR-native logits into the shared ontology and
+    # compare against the FLAIR val split relabeled into the same shared ontology.
     results["DLR→FLAIR"] = evaluate(
         model=model,
-        dataloader=flair_loader,
+        dataloader=flair_shared_loader,
         device=device,
-        num_classes=20,  # DLR-trained model predicts 20 classes
+        num_classes=NUM_SHARED_CLASSES,
         ignore_index=IGNORE_INDEX,
         processor=proc,
+        collapse_fn=lambda logits: collapse_logits_to_shared(logits, DLR_SHARED),
         log_prefix="DLR→FLAIR",
     )
+    # Disclose the retained-pixel coverage of the *target* (FLAIR) split under
+    # the shared ontology; cross-domain mIoU must never be read without this.
+    results["DLR→FLAIR"]["shared_coverage"] = shared_coverage(flair_val, FLAIR_SHARED)
 
     # ---- Save metrics (optional)
     if save_json_path:

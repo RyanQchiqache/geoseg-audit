@@ -1,0 +1,32 @@
+# Portable paths are resolved relative to this file.
+schema_version: 1
+
+project:
+  name: flair-unet-baseline
+  seed: 42
+
+data:
+  adapter: flair
+  ontology: flair-12
+  root: ../../data/FLAIR
+  train_csv: cleaned-train.csv
+  val_csv: cleaned-val.csv
+  test_csv: cleaned-test.csv
+
+model:
+  name: unet
+  backend: smp
+  encoder_name: resnet34
+  encoder_weights: imagenet
+  in_channels: 3
+
+training:
+  batch_size: 4
+  epochs: 20
+  learning_rate: 0.0003
+  num_workers: 4
+  device: auto
+
+output:
+  root: ../../artifacts
+

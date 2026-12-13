@@ -1,0 +1,105 @@
+import contextlib
+import io
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+from aerial_seg_lab.cli import main
+from aerial_seg_lab.config import ConfigError, load_experiment_config
+
+
+VALID_FLAIR_CONFIG = """
+schema_version: 1
+project:
+  name: test-run
+  seed: 7
+data:
+  adapter: flair
+  ontology: flair-12
+  root: data
+  train_csv: train.csv
+  val_csv: val.csv
+model:
+  name: unet
+  backend: smp
+  encoder_name: resnet34
+  encoder_weights: imagenet
+  in_channels: 3
+training:
+  batch_size: 2
+  epochs: 1
+  learning_rate: 0.001
+  num_workers: 0
+  device: cpu
+output:
+  root: artifacts
+"""
+
+
+class ConfigSchemaTests(unittest.TestCase):
+    def _write_config(self, root: Path, content: str = VALID_FLAIR_CONFIG) -> Path:
+        path = root / "experiment.yaml"
+        path.write_text(textwrap.dedent(content), encoding="utf-8")
+        return path
+
+    def test_loads_typed_config_and_derives_class_count(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = load_experiment_config(self._write_config(root))
+
+            self.assertEqual(config.project.seed, 7)
+            self.assertEqual(config.num_classes, 12)
+            self.assertEqual(config.data.root, root / "data")
+            self.assertEqual(config.data.train_csv, root / "data" / "train.csv")
+
+    def test_path_check_accepts_present_flair_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            data = root / "data"
+            data.mkdir()
+            (data / "train.csv").write_text("image,mask\n", encoding="utf-8")
+            (data / "val.csv").write_text("image,mask\n", encoding="utf-8")
+
+            config = load_experiment_config(self._write_config(root), check_paths=True)
+
+            self.assertEqual(config.data.adapter, "flair")
+
+    def test_path_check_reports_all_missing_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._write_config(Path(directory))
+
+            with self.assertRaisesRegex(ConfigError, "train.csv"):
+                load_experiment_config(path, check_paths=True)
+
+    def test_rejects_adapter_ontology_mismatch(self):
+        invalid = VALID_FLAIR_CONFIG.replace("ontology: flair-12", "ontology: skyscapes-dense-20")
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ConfigError, "currently requires ontology"):
+                load_experiment_config(self._write_config(Path(directory), invalid))
+
+    def test_rejects_unknown_keys(self):
+        invalid = VALID_FLAIR_CONFIG.replace("  seed: 7", "  seed: 7\n  typo: true")
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ConfigError, "Unknown keys in project"):
+                load_experiment_config(self._write_config(Path(directory), invalid))
+
+    def test_legacy_config_gets_migration_hint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ConfigError, "Legacy configs/config.yaml"):
+                load_experiment_config(self._write_config(Path(directory), "project: {}"))
+
+    def test_cli_validate_returns_nonzero_for_invalid_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._write_config(Path(directory), "schema_version: 99")
+            error = io.StringIO()
+            with contextlib.redirect_stderr(error):
+                exit_code = main(["config", "validate", str(path)])
+
+            self.assertEqual(exit_code, 2)
+            self.assertIn("Configuration error", error.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
+

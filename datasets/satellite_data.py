@@ -8,6 +8,10 @@ import numpy as np
 from torch.utils.data import Dataset
 from typing import Optional, Tuple
 
+SPLIT_ROLE_LABELED = "labeled"
+SPLIT_ROLE_PREDICTION = "prediction"
+
+
 class SatelliteDataset(Dataset):
     def __init__(self, images, masks, rgb_to_class=None, patchify_enabled=False, patch_size=512, transform=None, relabel_fn=None, is_test=False, allowed_labels: Optional[Tuple[int]] = None, use_processor: bool = False, is_hf_model:bool = True):
         if images is None or len(images) == 0:
@@ -29,6 +33,24 @@ class SatelliteDataset(Dataset):
         self.allowed_labels = allowed_labels
         self.use_processor = use_processor
         self.is_hf_model = is_hf_model
+        # Explicit split semantics: a labeled split (image + mask) is reserved for
+        # evaluation, while a prediction-only split (images without masks) is
+        # reserved for inference. The role is derived from mask presence.
+        self.split_role = SPLIT_ROLE_PREDICTION if self.masks is None else SPLIT_ROLE_LABELED
+
+    @property
+    def has_labels(self) -> bool:
+        return self.split_role == SPLIT_ROLE_LABELED
+
+    def require_labels(self) -> None:
+        """Fail loudly when a prediction-only split is used where labels are needed."""
+
+        if not self.has_labels:
+            raise ValueError(
+                f"{type(self).__name__} has split_role={self.split_role!r} "
+                f"(no masks). It cannot be used for evaluation; "
+                f"use a labeled split or the prediction workflow."
+            )
 
     def __len__(self):
         return len(self.images)

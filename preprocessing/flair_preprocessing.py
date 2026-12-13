@@ -58,17 +58,9 @@ def prepare_datasets_from_csvs(
     val_imgs, val_masks = zip(*val_pairs)
     #test_images, test_masks = train_imgs[:40], train_masks[:40]
     #t_val_images, t_val_masks = val_imgs[:40], val_masks[:40]
-    def relabel_fn(mask):
-        relabeled = np.full_like(mask, 255, dtype=np.int64)
-        valid = (mask >= 1) & (mask <= 19)
-        relabeled[valid] = mask[valid] - 1
-        return relabeled
 
+    # Single source of truth for raw -> train relabeling: the tested FLAIR ontology.
     def relabel_fn_12(mask):
-        """
-        Keeps only class labels 1 to 12 from the original FLAIR dataset,
-        and remaps them to 0 to 11. All other pixels are mapped to 255 (ignore index).
-        """
         return FLAIR_12.remap_raw_mask(mask)
 
     train_dataset = FlairDataset(train_imgs, train_masks, transform=train_tf, relabel_fn=relabel_fn_12, allowed_labels=tuple(range(12)), use_processor=cfg.data.flair.use_processor, is_hf_model=cfg.data.flair.is_hf_model)
@@ -92,14 +84,3 @@ def prepare_datasets_from_csvs(
         test_dataset = None
 
     return train_dataset, val_dataset, test_dataset
-
-def relabel_mask(mask: np.ndarray, original_labels: list) -> np.ndarray:
-    """
-    Remaps original sparse label values (e.g., [1, 2, 6, 18]) to contiguous [0, 1, 2, ..., N-1]
-    so CrossEntropyLoss works without index errors.
-    """
-    label_map = {orig: new for new, orig in enumerate(sorted(original_labels))}
-    remapped = np.zeros_like(mask)
-    for orig_label, new_label in label_map.items():
-        remapped[mask == orig_label] = new_label
-    return remapped

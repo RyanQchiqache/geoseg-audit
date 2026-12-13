@@ -5,7 +5,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from datasets.satellite_data import SatelliteDataset
+from datasets.satellite_data import (
+    SPLIT_ROLE_LABELED,
+    SPLIT_ROLE_PREDICTION,
+    SatelliteDataset,
+)
 
 
 class SatelliteDatasetContractTests(unittest.TestCase):
@@ -30,6 +34,28 @@ class SatelliteDatasetContractTests(unittest.TestCase):
                 image.numpy(),
                 np.array([[[10 / 255]], [[20 / 255]], [[30 / 255]]], dtype=np.float32),
             )
+
+
+class SplitRoleTests(unittest.TestCase):
+    def _labeled(self) -> SatelliteDataset:
+        image = np.zeros((2, 2, 3), dtype=np.uint8)
+        mask = np.zeros((2, 2), dtype=np.uint8)
+        return SatelliteDataset([image], [mask])
+
+    def test_labeled_split_declares_evaluation_role(self):
+        dataset = self._labeled()
+
+        self.assertTrue(dataset.has_labels)
+        self.assertEqual(dataset.split_role, SPLIT_ROLE_LABELED)
+        dataset.require_labels()  # must not raise
+
+    def test_prediction_split_refuses_evaluation(self):
+        dataset = SatelliteDataset([np.zeros((2, 2, 3), dtype=np.uint8)], masks=None)
+
+        self.assertFalse(dataset.has_labels)
+        self.assertEqual(dataset.split_role, SPLIT_ROLE_PREDICTION)
+        with self.assertRaisesRegex(ValueError, "split_role"):
+            dataset.require_labels()
 
 
 if __name__ == "__main__":

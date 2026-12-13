@@ -219,20 +219,3 @@ def load_data_dlr(base_dir, dataset_type="SS_Dense", model_name="Mask2former"):
         assert torch.all(valid), f"Invalid label(s) in sample {i}: {uniques.tolist()}"""
 
     return train_dataset, val_dataset, test_dataset
-
-
-def relabel_fn_ignore(mask):
-    """
-    Remaps original class labels 1–20 into contiguous 0–15 labels,
-    ignoring classes 3, 5, 13, and 16 (set to 255).
-    """
-    to_ignore = {3, 5, 13, 16}
-    valid_classes = [i for i in range(1, 21) if i not in to_ignore]  # [1,2,4,6,...,20]
-    mapping = {orig: new_id for new_id, orig in enumerate(valid_classes)}
-
-    relabeled = np.full_like(mask, 255, dtype=np.int64)  # Default = ignore
-
-    for orig, new in mapping.items():
-        relabeled[mask == orig] = new
-
-    return relabeled

@@ -1,0 +1,47 @@
+# Python bytecode and tooling
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+bench_venv/
+
+# Packaging
+build/
+dist/
+*.egg-info/
+
+# Editors and operating systems
+.idea/
+.vscode/
+.DS_Store
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+configs/config.local.yaml
+configs/*.local.yaml
+
+# Experiment artifacts (keep directory documentation with ! rules if added later)
+outputs/
+runs/
+checkpoints/
+artifacts/
+reconstructed_outputs/
+*.pth
+*.pt
+*.ckpt
+*.safetensors
+
+# Local scratch files
+temp.py
+tmep_tryscri.py
+

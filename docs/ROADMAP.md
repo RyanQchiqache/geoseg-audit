@@ -4,15 +4,19 @@ This roadmap is outcome-based. Time estimates assume one primary maintainer and 
 
 Implementation progress for the current phase is tracked in [`PHASE_0_STATUS.md`](PHASE_0_STATUS.md).
 
+## Verification snapshot · 2026-12-13
+
+The current working tree passed **48 tests** in `bench_venv` with `python -B -m pytest -q -p no:cacheprovider`. This includes the new CKA unmapped-prediction and shared-coverage regressions. The Phase 0 follow-up changes are still uncommitted. The archival tag `thesis-baseline-v1` points to `7171e6e`.
+
 ## Product goal
 
 Enable a learner or researcher to install the project, validate a dataset, train or load a segmentation model, evaluate it under a declared label ontology, and reproduce the run without reading internal source code.
 
 The initial supported promise should be narrow:
 
-> RGB semantic segmentation for aerial imagery, with FLAIR and DLR SkyScapes examples, SMP and Hugging Face model adapters, tiled inference, and reproducible evaluation.
+> Train and evaluate an RGB semantic segmentation model on any dataset that follows the documented image-and-mask format. FLAIR and DLR SkyScapes are built-in examples and benchmark adapters.
 
-Multispectral inputs, more datasets, distributed training, and large hyperparameter sweeps should wait until this promise is stable.
+Support additional annotation formats through import adapters that produce the same dataset contract. Multispectral inputs, distributed training, and large hyperparameter sweeps can follow once the first workflow is stable.
 
 ## Phase 0 — Integrity and repository hygiene
 
@@ -20,7 +24,7 @@ Target: 3–7 focused days
 
 ### Work
 
-- [ ] Preserve the current thesis results in a tagged archival branch/release before refactoring.
+- [x] Tag the committed thesis baseline locally as `thesis-baseline-v1` at `7171e6e`.
 - [x] Add `.gitignore` rules for virtual environments, IDE state, caches, outputs, checkpoints, local configs, and temporary scripts.
 - [x] Add an OSI-approved software license after confirming ownership with the thesis supervisor/institution. Apache-2.0 selected.
 - [ ] Move machine paths and checkpoints to an ignored local override; commit only portable example configs.
@@ -29,7 +33,9 @@ Target: 3–7 focused days
 - [x] Define canonical native ontologies for FLAIR and SkyScapes, including raw ID, train ID, name, color, and ignore behavior.
 - [x] Define separate raw-to-shared and train-ID-to-shared maps and review them against official dataset class definitions.
 - [ ] Disable or clearly mark scientifically invalid cross-domain paths until the mappings pass tests.
-- [x] Fix train/validation/test semantics: labeled loaders go to evaluation; unlabeled loaders go only to prediction.
+- [x] Add an explicit labeled/prediction split role and label guard to `SatelliteDataset`.
+- [ ] Enforce the label guard at evaluation entry points and test that unlabeled data is still accepted for prediction (Bug 4).
+- [x] Route native FLAIR and SkyScapes preprocessing through the versioned ontology API.
 - [ ] Make all ordinary image readers return RGB and pair image/mask files by a checked identifier.
 
 ### Required tests
@@ -38,7 +44,7 @@ Target: 3–7 focused days
 - [x] Every train ID maps to the expected shared class or ignore ID.
 - [x] Image/mask pairing fails loudly for missing, duplicate, or unmatched files.
 - [ ] RGB channel order is identical for PNG/JPEG/TIFF and memory/path inputs. Ordinary OpenCV paths are covered; GeoTIFF and transformed paths still need fixtures.
-- [ ] A synthetic dataset can complete one CPU train, validation, checkpoint, reload, and evaluation cycle.
+- [x] The standalone synthetic CPU smoke test trains, evaluates on a separate synthetic split, saves and reloads a checkpoint, and reproduces the metrics. The public training workflow still needs a separate integration test.
 
 ### Exit criteria
 
@@ -72,8 +78,25 @@ Target: 2–3 weeks
 - [ ] Create dataset and model registries; avoid model-name conditionals spread across modules.
 - [ ] Unify training and inference model construction into one `ModelAdapter`/`ModelBundle` implementation.
 - [ ] Give each dataset adapter an ontology and split manifest.
+- [ ] Provide a reusable folder adapter for `images/{train,val}` and `masks/{train,val}`. Pair files by relative sample ID, require matching image and mask dimensions, and accept single-channel PNG masks carrying integer class IDs. Read class names, raw IDs, and the optional ignore ID from `classes.yaml`. Derive the model's output channels and zero-based training IDs from that file.
+- [ ] Validate that train and validation files are disjoint and detect exact duplicates. When users provide grouping metadata, verify that each source scene, patient, or video belongs to only one split. Require an explicit validation split for the first release.
 - [ ] Extract tiling/reconstruction into a tested, model-independent service with overlap handling.
-- [ ] Split evaluation metrics into pure functions and test them against small hand-computed confusion matrices.
+- [x] Add and unit-test pure confusion-matrix, IoU, and segmentation report functions in `aerial_seg_lab.metrics`.
+- [ ] Use the shared metrics contract consistently in the public evaluation workflow.
+
+### How the parts fit together
+
+```text
+Dataset folder / ZIP / existing dataset adapter
+  -> validation, class mapping, and split manifest
+  -> shared dataset loader and preprocessing
+  -> model registry and training engine
+  -> validation metrics, sample predictions, and run artifacts
+```
+
+Dataset adapters interpret source files and annotation formats. A shared contract supplies the model with an image, a per-pixel mask, and split and class metadata. The training engine consumes that contract for every dataset. Keep FLAIR and SkyScapes adapters for their original layouts, labels, splits, and cross-domain benchmark mappings. Run custom datasets with their own class definitions. Apply the shared aerial mapping only in comparisons where both datasets have an explicit, reviewed mapping.
+
+The first folder format covers RGB images with one class per pixel. Color masks, polygon or RLE annotations, and geospatial or multispectral inputs can use additional adapters once their label and input conventions are defined. A dataset without labeled masks can be used for prediction.
 
 ### Reproducible artifacts
 
@@ -93,11 +116,14 @@ run_id/
 
 The manifest should record package version, git commit and dirty state, seed, device, model/pretrained revision, dataset version, ontology version, split fingerprint, preprocessing, and metric protocol.
 
+- [x] Add and unit-test the run-manifest builder and JSON writer.
+- [ ] Have an actual verification run write `manifest.json` alongside its metrics and test the emitted file (Bug 5).
+
 ### Exit criteria
 
 - Training and inference use the same checkpoint and preprocessing code.
 - Adding a new SMP model requires a registry entry, not changes to the engine.
-- Adding a folder dataset requires an adapter plus ontology, not edits to the trainer.
+- A new dataset that follows the folder format can train through one command with its own `classes.yaml`. Support for new source formats lives in adapters.
 - CI runs unit tests and a CPU smoke experiment on every pull request.
 
 ## Phase 2 — Learning experience
@@ -115,7 +141,9 @@ Target: 1–2 weeks
 
 ### User experience
 
-- [ ] Make the Streamlit app consume the public prediction API only.
+- [ ] Make the Streamlit app use the public APIs for validation, training, evaluation, and prediction.
+- [ ] Add a guided training workflow. Start with a local dataset folder, then add ZIP import with limits on archive and extracted size and verification that files stay within the run's staging directory.
+- [ ] Let users preview validation results, choose a compatible model preset (start with U-Net), and start training without editing Python or YAML. Generate and show the resolved config. Display epoch progress, training and validation loss, per-class IoU, and sample predictions. Export the best checkpoint, class mapping, and run artifacts together.
 - [ ] Show checkpoint metadata and ontology before inference.
 - [ ] Add a dataset inspector: image/mask preview, class histogram, invalid labels, missing pairs, and patch coverage.
 - [ ] Add friendly diagnostics for insufficient VRAM, unavailable checkpoints, invalid class counts, and incompatible inputs.
@@ -125,6 +153,8 @@ Target: 1–2 weeks
 
 - A new user can finish the quickstart without editing Python or exporting `PYTHONPATH`.
 - The custom-dataset tutorial is covered by an integration test.
+- An integration test uses a small custom RGB dataset with its own label IDs and no FLAIR or SkyScapes metadata. It validates the dataset, trains a U-Net preset on CPU, and produces a reloadable checkpoint, validation report, and run manifest through the same API the UI uses.
+- A new user can select a supported dataset folder, choose U-Net, and retrieve the checkpoint and validation report without editing code.
 - The UI cannot select a class count or ontology incompatible with its checkpoint.
 
 ## Phase 3 — Reproducible benchmark and domain-shift module
@@ -145,8 +175,11 @@ Target: 2–4 weeks after Phases 0–2
 - [x] Store mappings as versioned framework data rather than literals in evaluation scripts.
 - [x] Include mapping provenance and expert rationale for every merged class.
 - [x] Test both target masks and model outputs with synthetic examples for every class.
+- [x] Count unmapped predictions on retained targets as false negatives in the CKA evaluator without adding false positives to another class. Regressions cover repeated misses and ignored targets (Bug 1).
+- [x] Compute pixel-weighted coverage from native train IDs and save target-split coverage for both directions in the main cross-domain evaluator (Bug 2).
+- [ ] Apply the source ontology mapping to already-decoded predictions, including Mask2Former output. Preserve the logits aggregation path and test both branches and directions (Bug 3).
 - [ ] Choose and document one aggregation rule. Prefer aggregating native class probabilities into shared probabilities before selecting the shared prediction; validate how this works for each model family.
-- [ ] Report coverage: the fraction of target pixels retained after mapping to the shared ontology.
+- [ ] Include coverage in CKA exports and verify coverage on complete benchmark splits before publishing results.
 - [ ] Do not compare shared mIoU across mappings with different retained-pixel coverage without disclosing it.
 
 ### CKA study

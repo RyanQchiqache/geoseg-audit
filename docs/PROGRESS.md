@@ -315,3 +315,18 @@ must be started separately). No GSA-004 re-work.
 - Source-only wheel check: 28 entries, with no tests, legacy, configs, apps, or
   research files packaged.
 - No commit or push has been made; Steps 8–10 await review.
+
+## Repository structure Steps 11–12 — complete
+
+- Moved the six remaining legacy regression tests into `tests/legacy/`.
+- Added `legacy/README.md` and `tests/README.md` documenting the preserved
+  legacy surface and the unit/integration/legacy test layout.
+- Added the relocated legacy-config local-file pattern to `.gitignore`.
+- Full CPU suite: **421 passed, 1 skipped** (CUDA unavailable); legacy subset:
+  **33 passed, 1 skipped**.
+- Root and external compatibility imports, `aerial_seg_lab doctor`, and the
+  source-only wheel check all pass. The wheel contains 28 entries: framework
+  package plus metadata only.
+- All restructuring steps are implemented locally. Compatibility shims remain
+  intentionally to preserve old import paths; removing them would break legacy
+  callers. The canonical framework remains isolated under `src/aerial_seg_lab/`.

@@ -53,6 +53,15 @@ manifest that record exactly what the score does and does not measure.
 See [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) for the verified list and
 [docs/ROADMAP.md](docs/ROADMAP.md) for the plan.
 
+### Legacy compatibility boundary
+
+The canonical new framework lives under `src/aerial_seg_lab/`. The top-level
+`models/`, `datasets/`, `preprocessing/`, `utilities/`, and
+`visualisation_app/` directories are deliberately kept as tiny compatibility
+shims; their implementations live under `legacy/` or `apps/`. This preserves
+older scripts while keeping the installable framework independent of the
+legacy research stack.
+
 ---
 
 ## End-to-end workflow

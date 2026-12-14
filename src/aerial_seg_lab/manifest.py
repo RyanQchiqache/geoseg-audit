@@ -193,8 +193,18 @@ def build_run_manifest(
     repository_root: Path | None = None,
     split_paths: Mapping[str, str | Path] | None = None,
     extras: Mapping[str, Any] | None = None,
+    dataset_card: Any | None = None,
+    ontology_mapping: Any | None = None,
 ) -> dict[str, Any]:
-    """Build a JSON-serialisable run manifest from a resolved config."""
+    """Build a JSON-serialisable run manifest from a resolved config.
+
+    ``dataset_card`` (a :class:`~aerial_seg_lab.data.card.DatasetCard`) and
+    ``ontology_mapping`` (a :class:`~aerial_seg_lab.data.ontology_mapping.OntologyMapping`)
+    are optional provenance/metadata records. When supplied they are embedded as
+    ``dataset_card`` and ``ontology_mapping`` blocks; when omitted both are
+    ``None`` and the manifest is byte-for-byte identical to the pre-metadata form,
+    so existing evaluation behaviour is unchanged.
+    """
 
     repository_root = Path(repository_root) if repository_root is not None else config.source_path.parent
     manifest: dict[str, Any] = {
@@ -216,10 +226,56 @@ def build_run_manifest(
             "num_classes": config.ontology.num_classes,
         },
         "shared_mapping": None,
+        "dataset_card": None,
+        "ontology_mapping": None,
         "split": None,
         "metrics": dict(metrics) if metrics else None,
         "extras": dict(extras) if extras else None,
     }
+
+    if dataset_card is not None:
+        manifest["dataset_card"] = {
+            "schema_version": dataset_card.schema_version,
+            "name": dataset_card.name,
+            "version": dataset_card.version,
+            "sensor": dataset_card.sensor,
+            "geography": dataset_card.geography,
+            "annotation_source": dataset_card.annotation_source,
+            "season": dataset_card.season,
+            "resolution": dataset_card.resolution,
+            "license": dataset_card.license,
+            "split_policy": dataset_card.split_policy,
+            "limitations": list(dataset_card.limitations),
+            "description": dataset_card.description,
+            "url": dataset_card.url,
+            "source": dataset_card.source,
+        }
+
+    if ontology_mapping is not None:
+        manifest["ontology_mapping"] = {
+            "schema_version": ontology_mapping.schema_version,
+            "name": ontology_mapping.name,
+            "version": ontology_mapping.version,
+            "source_ontology": ontology_mapping.source_ontology,
+            "target_ontology": ontology_mapping.target_ontology,
+            "relationships": [
+                {
+                    "source_class": rel.source_class,
+                    "relationship": rel.relationship,
+                    "target_class": rel.target_class,
+                    "provenance": rel.provenance,
+                    "rationale": rel.rationale,
+                    "review_status": rel.review_status,
+                }
+                for rel in ontology_mapping.relationships
+            ],
+            "target_only_classes": list(ontology_mapping.target_only_classes),
+            "provenance": ontology_mapping.provenance,
+            "rationale": ontology_mapping.rationale,
+            "retained_coverage": ontology_mapping.retained_coverage,
+            "computed_retained_coverage": ontology_mapping.computed_retained_coverage,
+            "source": ontology_mapping.source,
+        }
 
     if shared_mapping is not None:
         ref = _mapping_ref(shared_mapping)

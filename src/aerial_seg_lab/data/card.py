@@ -38,7 +38,17 @@ _ALLOWED_ROOT_KEYS = {
     "description",
     "url",
     "source",
+    "scene_group_id",
+    "sample_id_provenance",
+    "crs",
+    "footprint",
+    "geography_status",
 }
+
+#: Permitted values for :attr:`DatasetCard.geography_status`.
+#: Anything else (or an explicit null) is rejected / left unset; geography is
+#: never inferred from filenames.
+GEOGRAPHY_STATUSES = ("known", "unknown", "unavailable")
 
 
 class DatasetCardError(ValueError):
@@ -62,6 +72,11 @@ class DatasetCard:
     description: str | None = None
     url: str | None = None
     source: str | None = None
+    scene_group_id: str | None = None
+    sample_id_provenance: str | None = None
+    crs: str | None = None
+    footprint: str | None = None
+    geography_status: str | None = None
     schema_version: int = CARD_SCHEMA_VERSION
 
     def __post_init__(self) -> None:
@@ -75,6 +90,11 @@ class DatasetCard:
             raise DatasetCardError("geography must not be empty")
         if not self.annotation_source.strip():
             raise DatasetCardError("annotation_source must not be empty")
+        if self.geography_status is not None and self.geography_status not in GEOGRAPHY_STATUSES:
+            raise DatasetCardError(
+                f"geography_status must be one of {list(GEOGRAPHY_STATUSES)} or null, "
+                f"got {self.geography_status!r}"
+            )
 
 
 def _required_string(section: str, document: Mapping[str, Any], key: str) -> str:
@@ -90,6 +110,17 @@ def _optional_string(value: Any, key: str) -> str | None:
     if not isinstance(value, str) or not value.strip():
         raise DatasetCardError(f"{key} must be null or a non-empty string")
     return value.strip()
+
+
+def _geography_status(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in GEOGRAPHY_STATUSES:
+        raise DatasetCardError(
+            f"geography_status must be one of {list(GEOGRAPHY_STATUSES)} or null, "
+            f"got {value!r}"
+        )
+    return value
 
 
 def _string_list(value: Any, key: str) -> tuple[str, ...]:
@@ -154,6 +185,13 @@ def parse_card_document(
         description=_optional_string(document.get("description"), "description"),
         url=_optional_string(document.get("url"), "url"),
         source=resolved_source,
+        scene_group_id=_optional_string(document.get("scene_group_id"), "scene_group_id"),
+        sample_id_provenance=_optional_string(
+            document.get("sample_id_provenance"), "sample_id_provenance"
+        ),
+        crs=_optional_string(document.get("crs"), "crs"),
+        footprint=_optional_string(document.get("footprint"), "footprint"),
+        geography_status=_geography_status(document.get("geography_status")),
         schema_version=CARD_SCHEMA_VERSION,
     )
 
@@ -210,6 +248,16 @@ def card_to_yaml(card: DatasetCard) -> str:
         lines.append(f"url: {_quoted(card.url)}")
     if card.source is not None:
         lines.append(f"source: {_quoted(card.source)}")
+    if card.scene_group_id is not None:
+        lines.append(f"scene_group_id: {_quoted(card.scene_group_id)}")
+    if card.sample_id_provenance is not None:
+        lines.append(f"sample_id_provenance: {_quoted(card.sample_id_provenance)}")
+    if card.crs is not None:
+        lines.append(f"crs: {_quoted(card.crs)}")
+    if card.footprint is not None:
+        lines.append(f"footprint: {_quoted(card.footprint)}")
+    if card.geography_status is not None:
+        lines.append(f"geography_status: {_quoted(card.geography_status)}")
     return "\n".join(lines) + "\n"
 
 

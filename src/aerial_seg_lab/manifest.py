@@ -254,6 +254,11 @@ def build_run_manifest(
             "description": dataset_card.description,
             "url": dataset_card.url,
             "source": dataset_card.source,
+            "scene_group_id": dataset_card.scene_group_id,
+            "sample_id_provenance": dataset_card.sample_id_provenance,
+            "crs": dataset_card.crs,
+            "footprint": dataset_card.footprint,
+            "geography_status": dataset_card.geography_status,
         }
 
     if ontology_mapping is not None:

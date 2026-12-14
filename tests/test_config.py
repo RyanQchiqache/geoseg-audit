@@ -89,6 +89,26 @@ class ConfigSchemaTests(unittest.TestCase):
             with self.assertRaisesRegex(ConfigError, "Legacy configs/config.yaml"):
                 load_experiment_config(self._write_config(Path(directory), "project: {}"))
 
+    def test_config_dict_round_trip_is_faithful(self):
+        from aerial_seg_lab.config.schema import experiment_config_from_dict
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = load_experiment_config(self._write_config(Path(directory)))
+            payload = config.as_dict()
+            rebuilt = experiment_config_from_dict(payload, source_path=config.source_path)
+
+            self.assertEqual(rebuilt, config)
+            self.assertEqual(rebuilt.num_classes, config.num_classes)
+
+    def test_config_from_dict_rejects_unknown_version(self):
+        from aerial_seg_lab.config.schema import experiment_config_from_dict
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = load_experiment_config(self._write_config(Path(directory)))
+            payload = {**config.as_dict(), "schema_version": 99}
+            with self.assertRaisesRegex(ConfigError, "schema_version"):
+                experiment_config_from_dict(payload, source_path=config.source_path)
+
     def test_cli_validate_returns_nonzero_for_invalid_config(self):
         with tempfile.TemporaryDirectory() as directory:
             path = self._write_config(Path(directory), "schema_version: 99")

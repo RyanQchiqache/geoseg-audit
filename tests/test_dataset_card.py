@@ -50,6 +50,19 @@ def _sample_card() -> DatasetCard:
     )
 
 
+def _geo_metadata_overrides(**overrides: object) -> dict:
+    """A valid set of the new optional geospatial/scene metadata fields."""
+    fields = {
+        "scene_group_id": "scene01",
+        "sample_id_provenance": "normalized-relative-path",
+        "crs": "EPSG:32631",
+        "footprint": "POLYGON((2.35 48.85, 2.36 48.85, 2.36 48.86, 2.35 48.86, 2.35 48.85))",
+        "geography_status": "known",
+    }
+    fields.update(overrides)
+    return fields
+
+
 def test_parse_valid_document_builds_card() -> None:
     card = parse_card_document(_sample_document())
 
@@ -171,6 +184,161 @@ class TestRejects:
     def test_unsupported_schema_version_is_rejected(self) -> None:
         with pytest.raises(DatasetCardError, match="schema_version"):
             parse_card_document(_sample_document(schema_version=99))
+
+
+class TestGeospatialMetadata:
+    def test_old_card_without_new_fields_still_parses(self) -> None:
+        card = parse_card_document(_sample_document())
+
+        assert card.scene_group_id is None
+        assert card.sample_id_provenance is None
+        assert card.crs is None
+        assert card.footprint is None
+        assert card.geography_status is None
+
+    def test_parse_valid_new_metadata(self) -> None:
+        card = parse_card_document(
+            _sample_document(**_geo_metadata_overrides())
+        )
+
+        assert card.scene_group_id == "scene01"
+        assert card.sample_id_provenance == "normalized-relative-path"
+        assert card.crs == "EPSG:32631"
+        assert card.footprint.startswith("POLYGON(")
+        assert card.geography_status == "known"
+
+    def test_parse_explicit_unknown_metadata(self) -> None:
+        card = parse_card_document(
+            _sample_document(
+                scene_group_id=None,
+                sample_id_provenance=None,
+                crs=None,
+                footprint=None,
+                geography_status="unknown",
+            )
+        )
+
+        assert card.scene_group_id is None
+        assert card.sample_id_provenance is None
+        assert card.crs is None
+        assert card.footprint is None
+        assert card.geography_status == "unknown"
+
+    def test_parse_explicit_unavailable_metadata(self) -> None:
+        card = parse_card_document(
+            _sample_document(geography_status="unavailable")
+        )
+
+        assert card.geography_status == "unavailable"
+
+    def test_all_new_fields_nullable(self) -> None:
+        card = parse_card_document(
+            _sample_document(
+                scene_group_id=None,
+                sample_id_provenance=None,
+                crs=None,
+                footprint=None,
+                geography_status=None,
+            )
+        )
+
+        assert card.scene_group_id is None
+        assert card.sample_id_provenance is None
+        assert card.crs is None
+        assert card.footprint is None
+        assert card.geography_status is None
+
+    def test_old_card_yaml_round_trips_to_none_fields(self, tmp_path: Path) -> None:
+        card = _sample_card()
+        path = tmp_path / "dataset_card.yaml"
+
+        reloaded = load_card_file(write_card_file(card, path))
+
+        assert reloaded.scene_group_id is None
+        assert reloaded.sample_id_provenance is None
+        assert reloaded.crs is None
+        assert reloaded.footprint is None
+        assert reloaded.geography_status is None
+
+
+class TestGeospatialRejects:
+    def test_invalid_geography_status_is_rejected(self) -> None:
+        with pytest.raises(DatasetCardError, match="geography_status"):
+            parse_card_document(_sample_document(geography_status="guessed"))
+
+    def test_empty_geography_status_is_rejected(self) -> None:
+        with pytest.raises(DatasetCardError, match="geography_status"):
+            parse_card_document(_sample_document(geography_status="   "))
+
+    def test_non_string_geography_status_is_rejected(self) -> None:
+        with pytest.raises(DatasetCardError, match="geography_status"):
+            parse_card_document(_sample_document(geography_status=7))
+
+    def test_scene_group_id_must_be_string_or_null(self) -> None:
+        with pytest.raises(DatasetCardError, match="scene_group_id"):
+            parse_card_document(_sample_document(scene_group_id=42))
+
+    def test_sample_id_provenance_must_be_string_or_null(self) -> None:
+        with pytest.raises(DatasetCardError, match="sample_id_provenance"):
+            parse_card_document(_sample_document(sample_id_provenance={"a": 1}))
+
+    def test_crs_must_be_string_or_null(self) -> None:
+        with pytest.raises(DatasetCardError, match="crs"):
+            parse_card_document(_sample_document(crs=["EPSG:32631"]))
+
+    def test_footprint_must_be_string_or_null(self) -> None:
+        with pytest.raises(DatasetCardError, match="footprint"):
+            parse_card_document(_sample_document(footprint={"ring": []}))
+
+
+class TestGeospatialRoundTrip:
+    def _full_geo_card(self) -> DatasetCard:
+        return DatasetCard(
+            name="flair",
+            version="1.0",
+            sensor="airborne multispectral",
+            geography="France",
+            annotation_source="crowd-sourced",
+            season="summer",
+            resolution="0.30 m/pixel",
+            license="CC-BY 4.0",
+            split_policy="spatial-tile",
+            limitations=("no night imagery",),
+            scene_group_id="scene01",
+            sample_id_provenance="normalized-relative-path",
+            crs="EPSG:32631",
+            footprint="POLYGON((2.35 48.85, 2.36 48.85, 2.36 48.86, 2.35 48.86, 2.35 48.85))",
+            geography_status="known",
+        )
+
+    def test_write_load_round_trip_preserves_new_fields(self, tmp_path: Path) -> None:
+        card = self._full_geo_card()
+        path = tmp_path / "dataset_card.yaml"
+
+        reloaded = load_card_file(write_card_file(card, path))
+
+        assert reloaded.scene_group_id == card.scene_group_id
+        assert reloaded.sample_id_provenance == card.sample_id_provenance
+        assert reloaded.crs == card.crs
+        assert reloaded.footprint == card.footprint
+        assert reloaded.geography_status == card.geography_status
+
+    def test_card_to_yaml_is_deterministic_with_new_fields(self) -> None:
+        card = self._full_geo_card()
+        assert card_to_yaml(card) == card_to_yaml(card)
+        assert card_to_yaml(card).endswith("\n")
+        assert "geography_status: \"known\"" in card_to_yaml(card)
+
+    def test_round_trip_is_byte_identical(self, tmp_path: Path) -> None:
+        card = dataclasses.replace(self._full_geo_card(), source="dataset_card.yaml")
+        path = tmp_path / "dataset_card.yaml"
+
+        write_card_file(card, path)
+        first = path.read_text(encoding="utf-8")
+        reloaded = load_card_file(path)
+        second = card_to_yaml(reloaded)
+
+        assert first == second
 
 
 class TestRoundTrip:

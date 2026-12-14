@@ -152,6 +152,20 @@ def _optional_data_path(root: Path, section: Mapping[str, Any], key: str) -> Pat
     return None if value is None else _resolve_path(root, value)
 
 
+def _absolute_path(section: str, value: Mapping[str, Any], key: str) -> Path:
+    item = value.get(key)
+    if not isinstance(item, str) or not item.strip():
+        raise ConfigError(f"{section}.{key} must be a non-empty path string")
+    return Path(item.strip()).expanduser().resolve(strict=False)
+
+
+def _optional_absolute_path(section: str, value: Mapping[str, Any], key: str) -> Path | None:
+    item = value.get(key)
+    if item is None:
+        return None
+    return _absolute_path(section, value, key)
+
+
 def load_experiment_config(path: str | Path, *, check_paths: bool = False) -> ExperimentConfig:
     """Load and validate a versioned Aerial Seg Lab YAML configuration."""
 
@@ -272,6 +286,105 @@ def load_experiment_config(path: str | Path, *, check_paths: bool = False) -> Ex
         _validate_folder_ontology(config)
     if check_paths:
         _validate_paths(config)
+    return config
+
+
+def experiment_config_from_dict(
+    payload: Mapping[str, Any],
+    *,
+    source_path: str | Path,
+) -> ExperimentConfig:
+    """Rebuild a validated :class:`ExperimentConfig` from its resolved dict form.
+
+    This is the inverse of :meth:`ExperimentConfig.as_dict`: it reconstructs the
+    typed config from the ``config.json`` that a run directory stores, so the
+    evaluation workflow can recover the exact model, ontology and data layout
+    that produced the artifacts without the original YAML file. All path fields
+    are absolute in the stored form (``as_dict`` serialises resolved paths), so
+    they are accepted as-is. The same consistency checks that run at YAML load
+    time (adapter/ontology pairing, folder ontology resolution) are re-applied.
+    """
+
+    if not isinstance(payload, Mapping):
+        raise ConfigError("resolved config must be a mapping")
+    if payload.get("schema_version") != 1:
+        raise ConfigError(
+            f"Unsupported schema_version {payload.get('schema_version')!r}; expected 1"
+        )
+
+    project_raw = _mapping(payload, "project")
+    _reject_unknown("project", project_raw, {"name", "seed"})
+    project = ProjectConfig(
+        name=_required_string("project", project_raw, "name"),
+        seed=_integer("project", project_raw, "seed", 42, 0),
+    )
+
+    data_raw = _mapping(payload, "data")
+    _reject_unknown(
+        "data",
+        data_raw,
+        {"adapter", "ontology", "root", "train_csv", "val_csv", "test_csv", "classes_yaml"},
+    )
+    adapter = _required_string("data", data_raw, "adapter").casefold()
+    if adapter not in {"flair", "skyscapes", "folder"}:
+        raise ConfigError("data.adapter must be one of: flair, skyscapes, folder")
+    data = DataConfig(
+        adapter=adapter,
+        ontology=_required_string("data", data_raw, "ontology").casefold(),
+        root=_absolute_path("data", data_raw, "root"),
+        train_csv=_optional_absolute_path("data", data_raw, "train_csv"),
+        val_csv=_optional_absolute_path("data", data_raw, "val_csv"),
+        test_csv=_optional_absolute_path("data", data_raw, "test_csv"),
+        classes_yaml=_optional_absolute_path("data", data_raw, "classes_yaml"),
+    )
+    if adapter == "folder" and data.classes_yaml is None:
+        raise ConfigError("data.classes_yaml is required when data.adapter is 'folder'")
+
+    model_raw = _mapping(payload, "model")
+    _reject_unknown(
+        "model", model_raw, {"name", "backend", "encoder_name", "encoder_weights", "in_channels"}
+    )
+    model = ModelConfig(
+        name=_required_string("model", model_raw, "name").casefold(),
+        backend=_required_string("model", model_raw, "backend").casefold(),
+        encoder_name=_optional_string("model", model_raw, "encoder_name"),
+        encoder_weights=_optional_string("model", model_raw, "encoder_weights"),
+        in_channels=_integer("model", model_raw, "in_channels", 3, 1),
+    )
+
+    training_raw = _mapping(payload, "training")
+    _reject_unknown(
+        "training",
+        training_raw,
+        {"batch_size", "epochs", "learning_rate", "num_workers", "device"},
+    )
+    device = str(training_raw.get("device", "auto")).casefold()
+    if device not in {"auto", "cpu", "cuda"}:
+        raise ConfigError("training.device must be one of: auto, cpu, cuda")
+    training = TrainingConfig(
+        batch_size=_integer("training", training_raw, "batch_size", 4, 1),
+        epochs=_integer("training", training_raw, "epochs", 20, 1),
+        learning_rate=_positive_float("training", training_raw, "learning_rate", 0.0003),
+        num_workers=_integer("training", training_raw, "num_workers", 0, 0),
+        device=device,
+    )
+
+    output_raw = _mapping(payload, "output")
+    _reject_unknown("output", output_raw, {"root"})
+    output = OutputConfig(root=_absolute_path("output", output_raw, "root"))
+
+    config = ExperimentConfig(
+        schema_version=1,
+        project=project,
+        data=data,
+        model=model,
+        training=training,
+        output=output,
+        source_path=Path(source_path).expanduser().resolve(strict=False),
+    )
+    _validate_adapter_ontology(config)
+    if config.data.adapter == FOLDER_ADAPTER:
+        _validate_folder_ontology(config)
     return config
 
 

@@ -7,10 +7,14 @@ import json
 import platform
 import sys
 from importlib.util import find_spec
+from typing import TYPE_CHECKING
 
 from aerial_seg_lab import __version__
 from aerial_seg_lab.config import ConfigError, ExperimentConfig, load_experiment_config
 from aerial_seg_lab.data.ontologies import BUILTIN_ONTOLOGIES, get_ontology
+
+if TYPE_CHECKING:
+    from aerial_seg_lab.models import EvaluateResult, PredictResult, TrainResult
 
 
 def _optional_module_version(module_name: str) -> str | None:
@@ -118,6 +122,71 @@ def _data_validate_report(config: ExperimentConfig) -> dict[str, object]:
     }
 
 
+def _train_summary(result: "TrainResult") -> dict[str, object]:
+    """Deterministic, machine-readable run summary for the ``train`` command."""
+
+    val_metrics = result.val_metrics
+    return {
+        "status": "ok",
+        "run_dir": str(result.run_dir),
+        "config": str(result.config_path),
+        "metrics": str(result.metrics_path),
+        "checkpoint": str(result.checkpoint_path),
+        "manifest": str(result.manifest_path),
+        "model_name": result.model_name,
+        "backend": result.backend,
+        "num_classes": result.num_classes,
+        "epochs": result.epochs,
+        "final_train_loss": result.final_train_loss,
+        "device": result.device,
+        "seed": result.seed,
+        "val_metrics": dict(val_metrics) if val_metrics is not None else None,
+    }
+
+
+def _evaluate_summary(result: "EvaluateResult") -> dict[str, object]:
+    """Deterministic, machine-readable evaluation summary for the ``evaluate`` command."""
+
+    return {
+        "status": "ok",
+        "run_dir": str(result.run_dir),
+        "config": str(result.config_path),
+        "checkpoint": str(result.checkpoint_path),
+        "metrics": str(result.metrics_path),
+        "manifest": str(result.manifest_path),
+        "split": result.split,
+        "model_name": result.model_name,
+        "backend": result.backend,
+        "num_classes": result.num_classes,
+        "num_samples": result.num_samples,
+        "device": result.device,
+        "seed": result.seed,
+        "metrics_values": dict(result.metrics),
+    }
+
+
+def _predict_summary(result: "PredictResult") -> dict[str, object]:
+    """Deterministic, machine-readable prediction summary for the ``predict`` command."""
+
+    return {
+        "status": "ok",
+        "input_image": str(result.input_image),
+        "output_dir": str(result.output_dir),
+        "run_dir": str(result.run_dir),
+        "checkpoint": str(result.checkpoint_path),
+        "config": str(result.config_path),
+        "model_name": result.model_name,
+        "backend": result.backend,
+        "in_channels": result.in_channels,
+        "num_classes": result.num_classes,
+        "image_shape": list(result.image_shape),
+        "mask_path": str(result.mask_path),
+        "preview_path": str(result.preview_path) if result.preview_path is not None else None,
+        "summary": str(result.summary_path),
+        "device": result.device,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="aerial-seg",
@@ -152,6 +221,50 @@ def build_parser() -> argparse.ArgumentParser:
     )
     data_validate.add_argument(
         "--config", required=True, help="Path to a schema_version 1 YAML config."
+    )
+
+    train = commands.add_parser(
+        "train", help="Train the model named in a validated config."
+    )
+    train.add_argument(
+        "--config", required=True, help="Path to a schema_version 1 YAML config."
+    )
+
+    evaluate = commands.add_parser(
+        "evaluate", help="Evaluate a saved run on one of its labeled splits."
+    )
+    evaluate.add_argument(
+        "--run", required=True, help="Run directory produced by the 'train' command."
+    )
+    evaluate.add_argument(
+        "--split",
+        default="val",
+        help="Labeled split to evaluate (default: val).",
+    )
+
+    predict = commands.add_parser(
+        "predict", help="Score one unlabeled image with a saved run checkpoint."
+    )
+    predict.add_argument(
+        "--checkpoint",
+        required=True,
+        help="Path to a saved run checkpoint (a 'model.ckpt' inside a run directory).",
+    )
+    predict.add_argument(
+        "--input",
+        required=True,
+        help="Path to a single input image to score.",
+    )
+    predict.add_argument(
+        "--output",
+        required=True,
+        help="Directory to write the predicted mask, preview and JSON summary.",
+    )
+    predict.add_argument(
+        "--device",
+        default=None,
+        choices=("cpu", "cuda"),
+        help="Device to run inference on (default: the run's configured device).",
     )
     return parser
 
@@ -209,6 +322,79 @@ def main(argv: list[str] | None = None) -> int:
         report = _data_validate_report(config)
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0 if report["ok"] else 2
+
+    if args.command == "train":
+        # The training engine (and the models subpackage) require torch; the rest
+        # of the CLI stays torch-optional, so import lazily here.
+        from aerial_seg_lab.models import ModelError, TrainingError, train as _train
+
+        try:
+            config = load_experiment_config(args.config, check_paths=True)
+        except ConfigError as error:
+            print(f"Configuration error: {error}", file=sys.stderr)
+            return 2
+        if config.data.adapter != "folder":
+            print(
+                "train supports the 'folder' adapter only, got "
+                f"{config.data.adapter!r}",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            result = _train(config)
+        except (TrainingError, ModelError) as error:
+            print(f"Training error: {error}", file=sys.stderr)
+            return 2
+        except Exception as error:  # noqa: BLE001 - any training setup/runtime failure
+            print(f"Training error: {error}", file=sys.stderr)
+            return 2
+        print(json.dumps(_train_summary(result), indent=2, sort_keys=True))
+        return 0
+
+    if args.command == "evaluate":
+        # The evaluation path rebuilds a model and loads a checkpoint; it requires
+        # torch, so import lazily to keep the rest of the CLI torch-optional.
+        from aerial_seg_lab.models import (
+            EvaluationError,
+            ModelError,
+            evaluate_run,
+        )
+
+        try:
+            result = evaluate_run(args.run, split=args.split)
+        except (EvaluationError, ModelError) as error:
+            print(f"Evaluation error: {error}", file=sys.stderr)
+            return 2
+        except Exception as error:  # noqa: BLE001 - any evaluation setup/runtime failure
+            print(f"Evaluation error: {error}", file=sys.stderr)
+            return 2
+        print(json.dumps(_evaluate_summary(result), indent=2, sort_keys=True))
+        return 0
+
+    if args.command == "predict":
+        # The prediction path rebuilds a model and loads a checkpoint; it requires
+        # torch, so import lazily to keep the rest of the CLI torch-optional.
+        from aerial_seg_lab.models import (
+            ModelError,
+            PredictionError,
+            predict as _predict,
+        )
+
+        try:
+            result = _predict(
+                args.checkpoint,
+                args.input,
+                args.output,
+                device=args.device,
+            )
+        except (PredictionError, ModelError) as error:
+            print(f"Prediction error: {error}", file=sys.stderr)
+            return 2
+        except Exception as error:  # noqa: BLE001 - any prediction setup/runtime failure
+            print(f"Prediction error: {error}", file=sys.stderr)
+            return 2
+        print(json.dumps(_predict_summary(result), indent=2, sort_keys=True))
+        return 0
 
     raise AssertionError(f"Unhandled command: {args}")
 

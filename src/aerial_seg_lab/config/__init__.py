@@ -8,6 +8,7 @@ from aerial_seg_lab.config.schema import (
     OutputConfig,
     ProjectConfig,
     TrainingConfig,
+    experiment_config_from_dict,
     load_experiment_config,
 )
 
@@ -19,6 +20,7 @@ __all__ = [
     "OutputConfig",
     "ProjectConfig",
     "TrainingConfig",
+    "experiment_config_from_dict",
     "load_experiment_config",
 ]
 

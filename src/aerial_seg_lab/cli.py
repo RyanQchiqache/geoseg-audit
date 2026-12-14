@@ -9,7 +9,7 @@ import sys
 from importlib.util import find_spec
 
 from aerial_seg_lab import __version__
-from aerial_seg_lab.config import ConfigError, load_experiment_config
+from aerial_seg_lab.config import ConfigError, ExperimentConfig, load_experiment_config
 from aerial_seg_lab.data.ontologies import BUILTIN_ONTOLOGIES, get_ontology
 
 
@@ -61,6 +61,63 @@ def _ontology_report(name: str) -> dict[str, object]:
     }
 
 
+def _data_validate_report(config: ExperimentConfig) -> dict[str, object]:
+    """Validate every declared folder split and return a deterministic report dict."""
+
+    from aerial_seg_lab.data import FolderAdapter
+
+    root = config.data.root
+    images_root = root / "images"
+    # Discover all declared splits from the images/ tree (the folder adapter
+    # would otherwise only check the well-known train/val/test names).
+    splits = tuple(
+        sorted(
+            entry.name for entry in images_root.iterdir() if entry.is_dir()
+        )
+    ) if images_root.is_dir() else ()
+
+    adapter = FolderAdapter(root, config.ontology, splits=list(splits))
+    report = adapter.report()
+    ontology = config.ontology
+
+    split_reports: list[dict[str, object]] = []
+    for split in report.splits:
+        split_reports.append(
+            {
+                "name": split.name,
+                "role": split.role,
+                "labeled": split.is_labeled,
+                "prediction_only": split.is_prediction_only,
+                "num_images": split.num_images,
+                "num_masks": split.num_masks,
+                "num_labeled": split.num_labeled,
+                "pairing_errors": [
+                    *split.missing_images,
+                    *split.missing_masks,
+                    *split.duplicate_ids,
+                ],
+                "dimension_errors": [*split.shape_mismatches],
+                "invalid_label_errors": [*split.invalid_masks],
+            }
+        )
+
+    return {
+        "adapter": config.data.adapter,
+        "root": str(root),
+        "splits": split_reports,
+        "split_names": list(report.split_names),
+        "sample_counts": dict(report.sample_counts),
+        "error_count": report.error_count,
+        "ok": report.ok,
+        "ontology": {
+            "name": ontology.name,
+            "num_classes": ontology.num_classes,
+            "ignore_index": ontology.ignore_index,
+            "raw_ids": [item.raw_id for item in ontology.classes],
+        },
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="aerial-seg",
@@ -86,6 +143,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--check-paths",
         action="store_true",
         help="Also require the configured dataset paths to exist.",
+    )
+
+    data = commands.add_parser("data", help="Validate dataset folders against their ontology.")
+    data_commands = data.add_subparsers(dest="data_command", required=True)
+    data_validate = data_commands.add_parser(
+        "validate", help="Validate every declared split of a folder dataset."
+    )
+    data_validate.add_argument(
+        "--config", required=True, help="Path to a schema_version 1 YAML config."
     )
     return parser
 
@@ -126,6 +192,23 @@ def main(argv: list[str] | None = None) -> int:
         report["num_classes"] = config.num_classes
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0
+
+    if args.command == "data" and args.data_command == "validate":
+        try:
+            config = load_experiment_config(args.config, check_paths=True)
+        except ConfigError as error:
+            print(f"Configuration error: {error}", file=sys.stderr)
+            return 2
+        if config.data.adapter != "folder":
+            print(
+                f"data validate supports the 'folder' adapter only, got "
+                f"{config.data.adapter!r}",
+                file=sys.stderr,
+            )
+            return 2
+        report = _data_validate_report(config)
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0 if report["ok"] else 2
 
     raise AssertionError(f"Unhandled command: {args}")
 

@@ -8,6 +8,7 @@ from typing import Any, Mapping
 
 import yaml
 
+from aerial_seg_lab.data.classes import load_classes_file
 from aerial_seg_lab.data.ontology import LabelOntology
 from aerial_seg_lab.data.ontologies import get_ontology
 
@@ -30,6 +31,10 @@ class DataConfig:
     train_csv: Path | None = None
     val_csv: Path | None = None
     test_csv: Path | None = None
+    #: Path to the dataset-owned ``classes.yaml`` ontology file. Required for the
+    #: ``folder`` adapter (the custom ontology is resolved lazily from it); always
+    #: ``None`` for the built-in ``flair``/``skyscapes`` adapters.
+    classes_yaml: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +72,10 @@ class ExperimentConfig:
 
     @property
     def ontology(self) -> LabelOntology:
+        if self.data.adapter == "folder":
+            if self.data.classes_yaml is None:
+                raise ConfigError("data.classes_yaml is required for adapter 'folder'")
+            return load_classes_file(self.data.classes_yaml)
         return get_ontology(self.data.ontology)
 
     @property
@@ -181,18 +190,24 @@ def load_experiment_config(path: str | Path, *, check_paths: bool = False) -> Ex
 
     data_raw = _mapping(loaded, "data")
     _reject_unknown(
-        "data", data_raw, {"adapter", "ontology", "root", "train_csv", "val_csv", "test_csv"}
+        "data",
+        data_raw,
+        {"adapter", "ontology", "root", "train_csv", "val_csv", "test_csv", "classes_yaml"},
     )
     adapter = _required_string("data", data_raw, "adapter").casefold()
-    if adapter not in {"flair", "skyscapes"}:
-        raise ConfigError("data.adapter must be one of: flair, skyscapes")
+    if adapter not in {"flair", "skyscapes", "folder"}:
+        raise ConfigError("data.adapter must be one of: flair, skyscapes, folder")
     ontology_name = _required_string("data", data_raw, "ontology").casefold()
-    try:
-        get_ontology(ontology_name)
-    except KeyError as error:
-        raise ConfigError(str(error)) from error
+    if adapter != "folder":
+        try:
+            get_ontology(ontology_name)
+        except KeyError as error:
+            raise ConfigError(str(error)) from error
     root_value = _required_string("data", data_raw, "root")
     root = _resolve_path(source_path.parent, root_value)
+    classes_yaml = _optional_data_path(root, data_raw, "classes_yaml")
+    if adapter == "folder" and classes_yaml is None:
+        raise ConfigError("data.classes_yaml is required when data.adapter is 'folder'")
     data = DataConfig(
         adapter=adapter,
         ontology=ontology_name,
@@ -200,6 +215,7 @@ def load_experiment_config(path: str | Path, *, check_paths: bool = False) -> Ex
         train_csv=_optional_data_path(root, data_raw, "train_csv"),
         val_csv=_optional_data_path(root, data_raw, "val_csv"),
         test_csv=_optional_data_path(root, data_raw, "test_csv"),
+        classes_yaml=classes_yaml,
     )
     if adapter == "flair" and (data.train_csv is None or data.val_csv is None):
         raise ConfigError("FLAIR configs require data.train_csv and data.val_csv")
@@ -252,18 +268,43 @@ def load_experiment_config(path: str | Path, *, check_paths: bool = False) -> Ex
         source_path=source_path,
     )
     _validate_adapter_ontology(config)
+    if config.data.adapter == FOLDER_ADAPTER:
+        _validate_folder_ontology(config)
     if check_paths:
         _validate_paths(config)
     return config
 
 
+FOLDER_ADAPTER = "folder"
+
+
 def _validate_adapter_ontology(config: ExperimentConfig) -> None:
+    if config.data.adapter == FOLDER_ADAPTER:
+        # The folder ontology is the custom classes.yaml, resolved lazily by the
+        # ``ontology`` property; the built-in name check does not apply.
+        return
     expected = {"flair": "flair-12", "skyscapes": "skyscapes-dense-20"}
     if config.data.ontology != expected[config.data.adapter]:
         raise ConfigError(
             f"data.adapter {config.data.adapter!r} currently requires ontology "
             f"{expected[config.data.adapter]!r}, got {config.data.ontology!r}"
         )
+
+
+def _validate_folder_ontology(config: ExperimentConfig) -> None:
+    """Fail fast when the folder's classes.yaml cannot be resolved to an ontology.
+
+    Triggering the lazy ``ontology`` property loads and validates the classes
+    file (existence, valid YAML, well-formed ontology) so a broken ontology is a
+    configuration error at load time rather than later in the pipeline. Any
+    loader failure (missing file, invalid YAML, malformed ontology) is normalised
+    to a :class:`ConfigError`.
+    """
+
+    try:
+        config.ontology
+    except Exception as error:  # noqa: BLE001 - normalise loader failures to ConfigError
+        raise ConfigError(f"cannot resolve data.classes_yaml: {error}") from error
 
 
 def _validate_paths(config: ExperimentConfig) -> None:
@@ -274,12 +315,14 @@ def _validate_paths(config: ExperimentConfig) -> None:
         for path in (config.data.train_csv, config.data.val_csv, config.data.test_csv):
             if path is not None and not path.is_file():
                 missing.append(path)
-    else:
-        dense_root = config.data.root / "SS_Dense"
-        for relative in ("train/images", "train/labels/grayscale", "val/images", "val/labels/grayscale"):
-            path = dense_root / relative
-            if not path.is_dir():
-                missing.append(path)
+    elif config.data.adapter == FOLDER_ADAPTER and config.data.root.is_dir():
+        # A folder dataset requires an images/ tree holding at least one split;
+        # a masks/ tree is optional (its absence makes every split prediction-only).
+        images_root = config.data.root / "images"
+        if not images_root.is_dir():
+            missing.append(images_root)
+        elif not any(entry.is_dir() for entry in images_root.iterdir()):
+            missing.append(images_root)
     if missing:
         formatted = "\n".join(f"- {path}" for path in missing)
         raise ConfigError(f"Required data paths do not exist:\n{formatted}")

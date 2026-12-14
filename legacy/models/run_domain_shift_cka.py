@@ -66,7 +66,7 @@ IGNORE_INDEX = 255
 # CKA study never re-declares its own label correspondence.
 import os as _os
 import sys as _sys
-_PROJECT_ROOT = _os.path.abspath(_os.path.join(_os.path.dirname(__file__), ".."))
+_PROJECT_ROOT = _os.path.abspath(_os.path.join(_os.path.dirname(__file__), "../.."))
 _SRC_DIR = _os.path.join(_PROJECT_ROOT, "src")
 if _SRC_DIR not in _sys.path:
     _sys.path.insert(0, _SRC_DIR)

@@ -10,7 +10,7 @@ segmentation experiments.
 
 ![AI-generated illustrative overview of GeoSegAudit](docs/assets/geosegaudit-audited-aerial-segmentation.png)
 
-> AI-generated illustration; not experimental data.
+<div align="left"><sup>AI-generated.</sup></div>
 
 <br>
 

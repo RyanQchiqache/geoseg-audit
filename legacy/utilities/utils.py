@@ -6,7 +6,7 @@ from loguru import logger
 from datetime import datetime
 from collections import Counter
 from torch.utils.data import DataLoader
-from utilities.config_loader import load_config
+from legacy.utilities.config_loader import load_config
 cfg = load_config("config.yaml")
 
 def _safe_slug(s: str) -> str:

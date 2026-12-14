@@ -27,14 +27,14 @@ import cv2
 from patchify import patchify, unpatchify
 
 # ---- project imports ----
-from utilities import utils
-from datasets.flair_dataset import FlairDataset
+from legacy.utilities import utils
+from legacy.datasets.flair_dataset import FlairDataset
 
 # unified inference (your new file)
-from visualisation_app.universal_infer import (
+from apps.visualisation_app.universal_infer import (
     load_model, predict_patch
 )
-from utilities.config_loader import load_config
+from legacy.utilities.config_loader import load_config
 cfg = load_config("config.yaml")
 
 

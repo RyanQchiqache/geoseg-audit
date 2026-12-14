@@ -15,9 +15,9 @@ from pathlib import Path
 import pytest
 import torch
 
-import models.eval_cross_domain as ecd
-import models.run_domain_shift_cka as cka_mod
-import preprocessing
+import legacy.models.eval_cross_domain as ecd
+import legacy.models.run_domain_shift_cka as cka_mod
+import legacy.preprocessing as preprocessing
 
 
 def _fake_cfg(tmp_path: Path):
@@ -185,14 +185,14 @@ def test_cka_main_writes_manifest_beside_metrics(tmp_path, monkeypatch, ecd_stub
     monkeypatch.setattr(preprocessing.dlr_preprocessing, "load_data_dlr",
                         lambda **kwargs: (None, _FakeDS(), None))
     monkeypatch.setattr(cka_mod, "assert_dataset_labels", lambda *a, **k: None)
-    import datasets.flair_dataset as flair_ds_mod
-    import datasets.satellite_data as sat_ds_mod
+    import legacy.datasets.flair_dataset as flair_ds_mod
+    import legacy.datasets.satellite_data as sat_ds_mod
 
     monkeypatch.setattr(flair_ds_mod, "FlairDataset", lambda *a, **k: _FakeDS())
     monkeypatch.setattr(sat_ds_mod, "SatelliteDataset", lambda *a, **k: _FakeDS())
     monkeypatch.setattr(cka_mod, "DataLoader", lambda *a, **k: iter([]))
 
-    import utilities.config_loader as config_loader
+    import legacy.utilities.config_loader as config_loader
 
     monkeypatch.setattr(config_loader, "load_config", lambda *a, **k: cfg)
 

@@ -26,14 +26,14 @@ import torch
 
 def _prediction_only():
     """A real prediction-only split (masks=None) -- inference-only, no labels."""
-    from datasets.satellite_data import SatelliteDataset
+    from legacy.datasets.satellite_data import SatelliteDataset
 
     return SatelliteDataset([np.zeros((4, 4, 3), dtype=np.uint8)], masks=None)
 
 
 def _labeled():
     """A real labeled split (image + mask) -- valid for evaluation."""
-    from datasets.satellite_data import SatelliteDataset
+    from legacy.datasets.satellite_data import SatelliteDataset
 
     return SatelliteDataset(
         [np.zeros((4, 4, 3), dtype=np.uint8)],
@@ -46,24 +46,24 @@ def _labeled():
 # ---------------------------------------------------------------------------
 class TestRequireLabeledSplit:
     def test_eval_cross_domain_rejects_prediction_only(self):
-        import models.eval_cross_domain as ecd
+        import legacy.models.eval_cross_domain as ecd
 
         with pytest.raises(ValueError, match="cannot be used for evaluation"):
             ecd.require_labeled_split(_prediction_only(), name="FLAIR val (in-domain)")
 
     def test_eval_cross_domain_accepts_labeled(self):
-        import models.eval_cross_domain as ecd
+        import legacy.models.eval_cross_domain as ecd
 
         ecd.require_labeled_split(_labeled(), name="FLAIR val (in-domain)")  # no raise
 
     def test_cka_rejects_prediction_only(self):
-        import models.run_domain_shift_cka as rds
+        import legacy.models.run_domain_shift_cka as rds
 
         with pytest.raises(ValueError, match="cannot be used for evaluation"):
             rds.require_labeled_split(_prediction_only(), name="FLAIR val (native)")
 
     def test_cka_accepts_labeled(self):
-        import models.run_domain_shift_cka as rds
+        import legacy.models.run_domain_shift_cka as rds
 
         rds.require_labeled_split(_labeled(), name="FLAIR val (native)")  # no raise
 
@@ -98,7 +98,7 @@ def _install_trackers(ecd, calls):
 
 
 def test_run_all_evaluations_rejects_flair_prediction_only(monkeypatch):
-    import models.eval_cross_domain as ecd
+    import legacy.models.eval_cross_domain as ecd
 
     calls = {"evaluate": 0, "load_weights": 0}
     fake_evaluate, fake_load = _install_trackers(ecd, calls)
@@ -130,7 +130,7 @@ def test_run_all_evaluations_rejects_flair_prediction_only(monkeypatch):
 
 
 def test_run_all_evaluations_rejects_dlr_prediction_only(monkeypatch):
-    import models.eval_cross_domain as ecd
+    import legacy.models.eval_cross_domain as ecd
 
     calls = {"evaluate": 0, "load_weights": 0}
     fake_evaluate, fake_load = _install_trackers(ecd, calls)
@@ -168,10 +168,10 @@ def test_run_all_evaluations_rejects_dlr_prediction_only(monkeypatch):
 def _run_cka_main(monkeypatch, flair_val, dlr_val):
     """Drive rds.main() with the given val splits; return (exc, calls)."""
     import sys
-    import models.run_domain_shift_cka as rds
-    import utilities.config_loader as cl
-    import preprocessing.flair_preprocessing as fp
-    import preprocessing.dlr_preprocessing as dp
+    import legacy.models.run_domain_shift_cka as rds
+    import legacy.utilities.config_loader as cl
+    import legacy.preprocessing.flair_preprocessing as fp
+    import legacy.preprocessing.dlr_preprocessing as dp
 
     calls = {"load_any_model": 0, "evaluate_native": 0}
 
@@ -233,7 +233,7 @@ def test_cka_main_rejects_dlr_prediction_only(monkeypatch):
 def test_flair_loader_remaps_raw_to_train_exactly_once(tmp_path):
     import cv2
     from pathlib import Path
-    import preprocessing.flair_preprocessing as fp
+    import legacy.preprocessing.flair_preprocessing as fp
 
     # Synthetic fixture: 1x5 image, 1x5 mask with raw FLAIR IDs
     image = np.zeros((1, 5, 3), dtype=np.uint8)
@@ -269,7 +269,7 @@ def test_flair_loader_remaps_raw_to_train_exactly_once(tmp_path):
 def test_skyscapes_loader_remaps_raw_to_train_exactly_once(tmp_path):
     import cv2
     from pathlib import Path
-    import preprocessing.dlr_preprocessing as dp
+    import legacy.preprocessing.dlr_preprocessing as dp
 
     # Synthetic fixture: 1x5 image, 1x5 mask with raw SkyScapes-Dense IDs
     image = np.zeros((1, 5, 3), dtype=np.uint8)
@@ -304,7 +304,7 @@ def test_skyscapes_loader_remaps_raw_to_train_exactly_once(tmp_path):
 # the dataset without labels, confirming the inference path is unaffected.
 # ---------------------------------------------------------------------------
 def test_prediction_only_sample_readable_through_dataset():
-    from datasets.satellite_data import SatelliteDataset
+    from legacy.datasets.satellite_data import SatelliteDataset
 
     image = np.zeros((2, 3, 3), dtype=np.uint8)
     ds = SatelliteDataset([image], masks=None)

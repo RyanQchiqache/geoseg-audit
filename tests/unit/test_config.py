@@ -147,7 +147,7 @@ class LegacyConfigLoaderAnchorTest(unittest.TestCase):
         self.assertEqual(cfg.model.name, "unet")
 
     def test_shim_path_loads_same_config(self):
-        from utilities.config_loader import load_config
+        from legacy.utilities.config_loader import load_config
         cfg = load_config("config.yaml")
         self.assertEqual(cfg.model.name, "unet")
 

@@ -11,12 +11,12 @@ from transformers import Mask2FormerForUniversalSegmentation
 from transformers.models.mask2former.modeling_mask2former import (
     Mask2FormerPixelDecoder,
 )
-from models.model_helpers.Unet import UNet
+from legacy.models.model_helpers.Unet import UNet
 from transformers import AutoImageProcessor
 from torch import nn
 from loguru import logger
 
-from utilities.config_loader import load_config
+from legacy.utilities.config_loader import load_config
 cfg = load_config("config.yaml")
 
 # ---- optional: central defaults

@@ -327,6 +327,17 @@ must be started separately). No GSA-004 re-work.
 - Root and external compatibility imports, `aerial_seg_lab doctor`, and the
   source-only wheel check all pass. The wheel contains 28 entries: framework
   package plus metadata only.
-- All restructuring steps are implemented locally. Compatibility shims remain
-  intentionally to preserve old import paths; removing them would break legacy
-  callers. The canonical framework remains isolated under `src/aerial_seg_lab/`.
+- All restructuring steps are implemented locally. The canonical framework
+  remains isolated under `src/aerial_seg_lab/`; old top-level imports are now a
+  deliberate breaking change.
+
+## Compatibility-shim removal (breaking cleanup, in review)
+
+- Migrated all in-repository imports from the former top-level shims to
+  canonical `legacy.*` and `apps.*` paths.
+- Removed the five root shim packages: `datasets`, `preprocessing`,
+  `utilities`, `models`, and `visualisation_app`.
+- Full CPU suite remains **421 passed, 1 skipped**; canonical imports from the
+  repository root and an external CWD pass.
+- External scripts using the old top-level imports must migrate; the root and
+  legacy READMEs document the new paths.

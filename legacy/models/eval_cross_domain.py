@@ -26,14 +26,14 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from preprocessing import  flair_preprocessing, dlr_preprocessing
-from utilities.config_loader import load_config
-from models.evaluation import evaluate
-from visualisation_app.universal_infer import load_model
-from datasets.flair_dataset import FlairDataset
-from datasets.satellite_data import SatelliteDataset
+from legacy.preprocessing import  flair_preprocessing, dlr_preprocessing
+from legacy.utilities.config_loader import load_config
+from legacy.models.evaluation import evaluate
+from apps.visualisation_app.universal_infer import load_model
+from legacy.datasets.flair_dataset import FlairDataset
+from legacy.datasets.satellite_data import SatelliteDataset
 from transformers import PreTrainedModel
-from visualisation_app.universal_infer import load_model, get_processor
+from apps.visualisation_app.universal_infer import load_model, get_processor
 
 # Ensure the in-repo `aerial_seg_lab` package (under src/) is importable when this
 # script is run directly (not installed via pip), independent of the CWD.

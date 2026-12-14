@@ -15,7 +15,7 @@ from transformers import (
 )
 
 # Your SMP import
-from models.model_pipeline import smp
+from legacy.models.model_pipeline import smp
 
 # ---------- Config ----------
 IMAGENET_NORMALIZE = T.Normalize(mean=[0.485, 0.456, 0.406],

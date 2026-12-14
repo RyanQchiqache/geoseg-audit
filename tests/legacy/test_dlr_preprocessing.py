@@ -5,7 +5,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from preprocessing.dlr_preprocessing import _paired_image_mask_paths, load_folder
+from legacy.preprocessing.dlr_preprocessing import _paired_image_mask_paths, load_folder
 
 
 class DlrFilePairingTests(unittest.TestCase):

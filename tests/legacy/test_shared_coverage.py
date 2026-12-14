@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from aerial_seg_lab.data.mappings import FLAIR_12_TO_SHARED_AERIAL_3
-from models.eval_cross_domain import shared_coverage
+from legacy.models.eval_cross_domain import shared_coverage
 
 
 def _one(sample):

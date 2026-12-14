@@ -4,9 +4,9 @@ This roadmap is outcome-based. Time estimates assume one primary maintainer and 
 
 Implementation progress for the current phase is tracked in [`PHASE_0_STATUS.md`](PHASE_0_STATUS.md).
 
-## Verification snapshot · 2026-12-13
+## Verification snapshot · 2026-12-14
 
-The current working tree passed **48 tests** in `bench_venv` with `python -B -m pytest -q -p no:cacheprovider`. This includes the new CKA unmapped-prediction and shared-coverage regressions. The Phase 0 follow-up changes are still uncommitted. The archival tag `thesis-baseline-v1` points to `7171e6e`.
+The current committed framework passes **182 tests** in `bench_venv`. Phase 0 and Phase 1 items 1–4 are implemented; the archival tag `thesis-baseline-v1` remains at `7171e6e`. AI session memory files are intentionally local and untracked.
 
 ## Product goal
 
@@ -17,6 +17,26 @@ The initial supported promise should be narrow:
 > Train and evaluate an RGB semantic segmentation model on any dataset that follows the documented image-and-mask format. FLAIR and DLR SkyScapes are built-in examples and benchmark adapters.
 
 Support additional annotation formats through import adapters that produce the same dataset contract. Multispectral inputs, distributed training, and large hyperparameter sweeps can follow once the first workflow is stable.
+
+## Long-term research contribution
+
+The project should grow beyond an automatic training wrapper. The intended contribution is an **ontology-aware, domain-shift-aware benchmark laboratory for aerial semantic segmentation**. Existing training and dataset tools make individual experiments easier, but they do not by themselves make results across heterogeneous aerial datasets scientifically comparable. The project will address the practical gap between research methods for heterogeneous label spaces and a reproducible workflow that an ordinary researcher can apply to a new dataset.
+
+The central research question is:
+
+> How much do aerial segmentation results and cross-domain claims change when label definitions, retained-label coverage, geographic leakage, annotation quality, and domain shift are measured explicitly rather than hidden inside dataset-specific code?
+
+The year-scale outcome is a versioned benchmark protocol and open implementation that can:
+
+1. accept a new dataset through a documented contract;
+2. validate files, labels, splits, leakage risks, and ontology metadata;
+3. align native taxonomies through explicit, versioned mappings;
+4. train multiple model families under fixed, reproducible budgets;
+5. evaluate native and shared-label transfer without silently dropping unknown pixels;
+6. report coverage, uncertainty, calibration, boundaries, class support, and confidence intervals alongside mIoU; and
+7. emit manifests sufficient to regenerate tables, figures, and predictions.
+
+The training UI/CLI is therefore the execution layer. The scientific contribution is the transparent protocol and benchmark that makes heterogeneous aerial segmentation claims comparable and auditable.
 
 ## Phase 0 — Integrity and repository hygiene
 
@@ -83,6 +103,20 @@ Target: 2–3 weeks
 - [ ] Extract tiling/reconstruction into a tested, model-independent service with overlap handling.
 - [x] Add and unit-test pure confusion-matrix, IoU, and segmentation report functions in `aerial_seg_lab.metrics`.
 - [ ] Use the shared metrics contract consistently in the public evaluation workflow.
+
+### Phase 1 implementation sequence
+
+The generic workflow is built in small, independently testable slices:
+
+1. `classes.yaml` parser and ontology validation. **Done.**
+2. Folder adapter with relative-ID pairing and prediction-only splits. **Done.**
+3. Folder configuration and lazy custom-ontology resolution. **Done.**
+4. `aerial-seg data validate --config CONFIG` with deterministic JSON output. **Done.**
+5. CPU train/checkpoint/reload/evaluate smoke test.
+6. Public `train`, `evaluate`, and `predict` commands using the same programmatic APIs.
+7. Dataset and model registries, so adding a model or adapter does not require engine conditionals.
+
+Each slice must include synthetic tests, preserve existing FLAIR/SkyScapes behavior, and avoid real-data or network requirements.
 
 ### How the parts fit together
 
@@ -169,6 +203,67 @@ Target: 2–4 weeks after Phases 0–2
 - [ ] Separate model latency from input decoding/preprocessing and state batch size, warm-up, hardware, precision, and synchronization method.
 - [ ] Define boundary metric semantics, tolerance units, and treatment of ignore regions.
 - [ ] Add data-leakage checks based on source scene/domain identifiers, not random patches.
+
+### Research-grade benchmark additions
+
+These are the main additions that turn the framework into a useful community artifact rather than only a training utility:
+
+- [ ] Define a versioned ontology-mapping format with mapping types (`exact`, `merge`, `partial`, `source-only`, `target-only`, `unknown`), provenance, rationale, and reviewer status.
+- [ ] Build an ontology-audit report showing which native classes are retained, merged, excluded, or unrepresented in every comparison.
+- [ ] Add a dataset-card contract recording sensor, geography, season, ground sampling distance, annotation source, class definitions, split policy, license, and known limitations.
+- [ ] Add split-leakage auditing using source-scene IDs where available, image hashes/perceptual hashes for near duplicates, and spatial grouping when coordinates or tile metadata exist.
+- [ ] Add annotation-quality diagnostics: invalid labels, class support, connected-component noise, boundary disagreement proxies, and optional human-reviewed audit subsets.
+- [ ] Add reliability reporting: confidence calibration, expected calibration error, entropy/uncertainty maps, abstention or unknown-pixel rates, and bootstrap confidence intervals.
+- [ ] Build a cross-domain result matrix whose cells contain native score, shared score, retained-pixel coverage, unmapped-prediction count, and uncertainty—not just one aggregate mIoU.
+- [ ] Compare dataset-specific training, naïve multi-dataset training, ontology-aware training, and domain-adaptation baselines under the same compute and seed budget.
+- [ ] Publish a small golden benchmark of fixed public datasets and mappings, while allowing user datasets to run the same protocol without being uploaded to the project.
+
+### Exact benchmark workflow
+
+For every dataset pair and model protocol, the runner will:
+
+1. load a versioned dataset card and native ontology;
+2. validate files, masks, split disjointness, source-scene grouping, and class support;
+3. resolve an explicit mapping version or refuse the shared comparison;
+4. train with a fixed config, initialization, augmentation policy, budget, and at least three seeds;
+5. save checkpoints and a run manifest containing code, data, ontology, mapping, and split fingerprints;
+6. evaluate in native label space first;
+7. evaluate in shared label space by aggregating logits before argmax where possible, or by documented post-argmax mapping for decoded models;
+8. count unmapped predictions as false negatives on valid retained targets, never as silently ignored pixels;
+9. report per-class support, IoU/Dice, coverage, unknown rates, boundary metrics, calibration, and bootstrap intervals; and
+10. write machine-readable results that regenerate the benchmark tables and plots.
+
+### Phase 3 exit criteria
+
+- [ ] At least five public aerial datasets use the same validated protocol.
+- [ ] Every cross-dataset score has a mapping version, coverage value, split/leakage report, and uncertainty estimate.
+- [ ] A new researcher can add a folder-format dataset and reproduce the benchmark without editing evaluator source code.
+- [ ] The release includes baseline results for dataset-specific, naïve multi-dataset, ontology-aware, and domain-shift protocols.
+- [ ] The paper/report clearly separates engineering infrastructure, benchmark protocol, and scientific findings.
+
+## Phase 4 — Training automation and community interface
+
+Target: months 8–10
+
+- [ ] Add model presets and a registry for U-Net, a modern CNN/encoder-decoder, and a transformer-based model.
+- [ ] Implement a single train/evaluate/predict API used by both CLI and Streamlit.
+- [ ] Add dataset upload/staging with archive safety checks, validation preview, and resumable runs.
+- [ ] Show ontology, class histograms, split warnings, training curves, per-class metrics, uncertainty maps, and sample predictions.
+- [ ] Export checkpoint, resolved config, manifest, ontology, mapping, and report as one reproducible artifact.
+- [ ] Add resource-aware presets for CPU, single-GPU, mixed precision, and limited VRAM.
+
+The interface must remain a consumer of the public framework APIs; no scientific logic should live only in the UI.
+
+## Phase 5 — Release, adoption, and research paper
+
+Target: months 10–12 and ongoing
+
+- [ ] Publish the benchmark specification, dataset cards, ontology mappings, and baseline artifacts.
+- [ ] Add CI for CPU smoke tests and selected GPU tests; publish versioned releases and immutable archives.
+- [ ] Provide contributor documentation and a tiny public test dataset.
+- [ ] Release a reproducibility package that regenerates all benchmark tables and figures.
+- [ ] Write the paper around the benchmark problem, taxonomy/coverage protocol, leakage auditing, and empirical cross-domain findings.
+- [ ] Collect community feedback from at least two external datasets or users and revise the contract before `v1.0`.
 
 ### Shared-label benchmark
 

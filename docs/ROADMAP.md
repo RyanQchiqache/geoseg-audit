@@ -18,6 +18,26 @@ The initial supported promise should be narrow:
 
 Support additional annotation formats through import adapters that produce the same dataset contract. Multispectral inputs, distributed training, and large hyperparameter sweeps can follow once the first workflow is stable.
 
+## Long-term platform vision: a unified segmentation research lab
+
+The long-term target is broader than semantic-segmentation training. The project should become a **dataset- and task-agnostic segmentation research laboratory** for semantic, instance, and panoptic segmentation.
+
+Users should be able to bring a dataset, declare its task and annotation contract, select a compatible model, and run a reproducible experiment without rewriting the framework. The system must not collapse all tasks into one mask representation; each task has its own target, model-output, conversion, and metric contracts while sharing configuration, validation, checkpointing, manifests, and reporting infrastructure.
+
+The supported task contracts are:
+
+```text
+semantic:  image -> per-pixel class mask
+instance:  image -> instance masks + class IDs
+panoptic:  image -> thing instances + stuff semantic regions
+```
+
+Every dataset adapter will declare its task, input modality, annotation format, ontology, split policy, and optional scene/geospatial metadata. Every model adapter will declare supported tasks, input channels, output contract, and conversion requirements. Incompatible dataset/model combinations must fail before training with an actionable error.
+
+Semantic segmentation remains the reference implementation and current research focus. Instance segmentation is added as the second task to validate that the abstractions are genuinely reusable; panoptic segmentation follows only after both semantic and instance contracts are stable.
+
+The research contribution is not merely “train any model.” It is a transparent protocol for comparing segmentation systems when datasets differ in task, taxonomy, annotation format, geography, sensor, and evaluation policy.
+
 ## Long-term research contribution
 
 The project should grow beyond an automatic training wrapper. The intended contribution is an **ontology-aware, domain-shift-aware benchmark laboratory for aerial semantic segmentation**. Existing training and dataset tools make individual experiments easier, but they do not by themselves make results across heterogeneous aerial datasets scientifically comparable. The project will address the practical gap between research methods for heterogeneous label spaces and a reproducible workflow that an ordinary researcher can apply to a new dataset.
@@ -266,6 +286,55 @@ Target: months 10–12 and ongoing
 - [ ] Release a reproducibility package that regenerates all benchmark tables and figures.
 - [ ] Write the paper around the benchmark problem, taxonomy/coverage protocol, leakage auditing, and empirical cross-domain findings.
 - [ ] Collect community feedback from at least two external datasets or users and revise the contract before `v1.0`.
+
+## Phase 6 — Unified task contracts
+
+Target: after the semantic workflow and benchmark protocol are stable
+
+### Shared interfaces
+
+- [ ] Define typed `TaskSpec`, `AnnotationContract`, `ModelOutputContract`, `DatasetAdapter`, and `Evaluator` interfaces.
+- [ ] Require every dataset adapter to declare task, modality, annotation format, ontology, splits, and optional scene/geospatial metadata.
+- [ ] Require every model adapter to declare supported tasks, input channels, output contract, and any conversion policy.
+- [ ] Reject incompatible task/model combinations before loading data or training.
+- [ ] Keep common infrastructure shared: configuration, manifests, checkpointing, seeds, run artifacts, CLI, and experiment reports.
+
+### Instance segmentation
+
+- [ ] Add a COCO-style instance dataset adapter with synthetic fixtures first.
+- [ ] Add instance ontology and category validation, including thing/background semantics.
+- [ ] Add an instance model preset and registry contract.
+- [ ] Add AP50/AP75, size-stratified AP, precision/recall, missed-instance, and duplicate-instance reports.
+- [ ] Add instance prediction export and checkpoint/reload integration tests.
+- [ ] Verify that semantic datasets cannot silently enter the instance workflow without an explicit conversion policy.
+
+### Panoptic segmentation
+
+- [ ] Define thing/stuff/panoptic ID contracts and conversion rules.
+- [ ] Add a panoptic annotation adapter and synthetic panoptic fixtures.
+- [ ] Add a compatible panoptic model preset.
+- [ ] Add PQ, SQ, RQ, thing/stuff breakdowns, per-class metrics, and void/unknown handling.
+- [ ] Add panoptic prediction export and end-to-end checkpoint/reload tests.
+- [ ] Explicitly document which conversions are lossless, lossy, or unsupported.
+
+### Exit criteria
+
+- [ ] Semantic, instance, and panoptic workflows each have an independent validated dataset contract.
+- [ ] A single run manifest records task, annotation contract, ontology, model output contract, metrics, and conversion policy.
+- [ ] Adding a new dataset requires an adapter and metadata, not changes to the training engine.
+- [ ] Adding a compatible model requires a registry entry and task contract, not evaluator rewrites.
+- [ ] Cross-task comparisons clearly distinguish valid conversions from incomparable results.
+
+## Phase 7 — Unified research benchmark
+
+Target: final year-scale research phase
+
+- [ ] Build a benchmark matrix across task, dataset, model, domain, ontology policy, and split policy.
+- [ ] Report task-appropriate metrics together with coverage, leakage status, uncertainty, calibration, seed dispersion, and compute cost.
+- [ ] Compare dataset-specific training, naïve multi-dataset training, ontology-aware training, and domain-adaptation protocols where the task contracts permit it.
+- [ ] Study semantic-to-instance and semantic-to-panoptic transfer only under explicit, documented conversion policies.
+- [ ] Publish reproducible baselines, dataset cards, mappings, split reports, manifests, and generated tables/figures.
+- [ ] Separate engineering infrastructure, benchmark protocol, and scientific conclusions in the final paper.
 
 ### Shared-label benchmark
 

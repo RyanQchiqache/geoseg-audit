@@ -51,6 +51,12 @@ from aerial_seg_lab.data.leakage_audit import (
     run_leakage_audit,
     write_report_file,
 )
+from aerial_seg_lab.data.spatial import (
+    SpatialValidationResult,
+    geo_available,
+    validate_card_spatial,
+    validate_spatial_metadata,
+)
 from aerial_seg_lab.metrics import (
     SegmentationReport,
     confusion_matrix,
@@ -83,9 +89,13 @@ __all__ = [
     "OntologyMappingError",
     "Relationship",
     "SegmentationReport",
+    "SpatialValidationResult",
     "SplitReport",
     "card_to_yaml",
+    "geo_available",
+    "validate_card_spatial",
     "validate_folder",
+    "validate_spatial_metadata",
     "build_inventory",
     "build_run_manifest",
     "confusion_matrix",

@@ -32,6 +32,10 @@ aerial-seg = "aerial_seg_lab.cli:main"
 test = [
     "pytest>=8,<9",
 ]
+geo = [
+    "Shapely>=2.0,<3",
+    "pyproj>=3.6,<4",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

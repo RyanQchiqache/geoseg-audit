@@ -5,7 +5,7 @@ progress ledger so future sessions start from confirmed state, not assumptions.
 This is a *record*, not a plan: every line is backed by executed output or a
 file path + line reference in the live repository.
 **Created:** 2026-12-14
-**Status:** GSA-000 ACCEPTED. GSA-001 baseline FROZEN. GSA-002 ACCEPTED. GSA-003 COMPLETE. GSA-006 COMPLETE. GSA-007 COMPLETE.
+**Status:** GSA-000 ACCEPTED. GSA-001 baseline FROZEN. GSA-002 ACCEPTED. GSA-003 COMPLETE. GSA-006 COMPLETE. GSA-007 COMPLETE. GSA-008 COMPLETE + ACCEPTED.
 
 ---
 
@@ -13,13 +13,12 @@ file path + line reference in the live repository.
 
 | Item | Value | Verified |
 |---|---|---|
-| Baseline HEAD | `121fd78` (`121fd789b841f799162e313362a897212cbfa21f`) | `git rev-parse HEAD` |
+| Baseline HEAD (original GSA-001 freeze) | `121fd78` (`121fd789b841f799162e313362a897212cbfa21f`) | `git rev-parse 121fd78` |
+| Current HEAD | `8f70b4b` "Add schema metadata and leakage audit milestones" (GSA-000/002/003/006/007 committed) | `git rev-parse HEAD` |
 | Branch | `main` | `git branch -vv` |
-| Remote / upstream | `origin/main` | `git rev-parse @{u}` |
-| Ahead / behind upstream | 0 / 0 (in sync) | `git rev-list --left-right --count @{u}...HEAD` |
-| Tracked working tree | clean (no tracked modifications) | `git status --short` (only `??` untracked entries) |
+| Tracked working tree | clean except GSA-008 (below) | `git status --short` |
 | Baseline tag | `thesis-baseline-v1` -> `7171e6e864724ae6a10a3d50f8a6242c16ddbc00` | `git rev-parse thesis-baseline-v1^{commit}` |
-| Test count | **386 passed** (0 failed, 0 errors) — 356 baseline + 2 GSA-003 + 18 GSA-006 + 10 GSA-007 tests | full CPU suite |
+| Test count | **418 passed** (0 failed, 0 errors) — 386 pre-GSA-008 + 32 GSA-008 (27 spatial + 5 manifest integration) | full CPU suite |
 
 ### Exact CPU test command (frozen)
 
@@ -31,29 +30,36 @@ env PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=2 \
 ### Verified results (this session, 2026-12-14)
 
 - `git diff --check` -> clean, exit 0 (no whitespace / conflict-marker issues).
-- Full CPU suite -> **386 passed in 10.40s** (exit 0) — 356 baseline + 2
-  GSA-003 schema compatibility tests + 18 GSA-006 dataset-metadata tests +
-  10 GSA-007 leakage-audit-hardening tests.
-- Targeted: `tests/test_leakage_audit.py tests/test_manifest_leakage_integration.py`
-  -> **39 passed**.
+- Full CPU suite -> **418 passed in 11.75s** (exit 0) — 386 pre-GSA-008
+  (356 baseline + 2 GSA-003 + 18 GSA-006 + 10 GSA-007) + 32 GSA-008
+  (27 `tests/test_spatial_validation.py` + 5
+  `tests/test_manifest_spatial_integration.py`).
+- Targeted GSA-008: `tests/test_spatial_validation.py` -> **27 passed**;
+  `tests/test_manifest_spatial_integration.py tests/test_manifest.py
+  tests/test_manifest_metadata_integration.py
+  tests/test_manifest_leakage_integration.py tests/test_spatial_validation.py`
+  -> **54 passed** (backward compat confirmed).
+- No-geo import check (shapely/pyproj blocked): package imports cleanly,
+  `geo_available() is False`, `validate_spatial_metadata(crs, footprint)`
+  -> `unavailable` (no `ImportError`), `validate_spatial_metadata()` ->
+  `missing`, `to_dict()` JSON-serialisable.
 
 ### Tracked working-tree modifications (intentional, NOT committed)
 
-The frozen baseline HEAD is still `121fd78`. The working tree now carries the
-intentional, owner-directed changes from GSA-003, GSA-006 and GSA-007 (all
-untracked docs remain local artifacts). None are committed, pushed, or tagged
-without explicit owner authorization:
+GSA-000/002/003/006/007 are COMMITTED at `8f70b4b` "Add schema metadata and
+leakage audit milestones" (the current HEAD). Only GSA-008 is still uncommitted
+(ACCEPTED by owner; commit deferred pending owner authorization). None of the
+GSA-008 changes are committed, pushed, or tagged without explicit owner
+authorization:
 
 ```
-M src/aerial_seg_lab/data/card.py            (GSA-006: +5 nullable fields, GEOGRAPHY_STATUSES, _geography_status)
-M src/aerial_seg_lab/manifest.py             (GSA-006: dataset_card block +5 fields)
-M src/aerial_seg_lab/data/__init__.py        (GSA-007: +CHECK_PARENT_GROUP_OVERLAP, +CHECK_UNAVAILABLE_GROUP)
-M src/aerial_seg_lab/data/leakage_audit.py   (GSA-007: +parent_group_overlap, +unavailable_group, _group_ancestors)
-M tests/test_config.py                       (GSA-003: +2 round-trip/version tests)
-M tests/test_dataset_card.py                 (GSA-006: +16 metadata tests)
-M tests/test_manifest_metadata_integration.py(GSA-006: +2 manifest integration tests)
-M tests/test_leakage_audit.py                (GSA-007: +9 cross-role/parent-overlap/missing-vs-unavailable tests)
-M tests/test_manifest_leakage_integration.py (GSA-007: +1 parent-overlap manifest test)
+M pyproject.toml                             (GSA-008: +[geo] optional group shapely/pyproj)
+M src/aerial_seg_lab/data/__init__.py        (GSA-008: +spatial exports)
+M src/aerial_seg_lab/__init__.py             (GSA-008: +spatial top-level exports)
+M src/aerial_seg_lab/manifest.py             (GSA-008: +spatial_validation block)
+?? src/aerial_seg_lab/data/spatial.py        (GSA-008: NEW spatial validation module)
+?? tests/test_spatial_validation.py          (GSA-008: 27 tests)
+?? tests/test_manifest_spatial_integration.py(GSA-008: 5 manifest integration tests)
 ```
 
 ---
@@ -103,6 +109,28 @@ SPEC_ONLY = exists only as a proposal in the 25-file spec.
   buffer, or split generation implemented. +18 tests across
    `tests/test_dataset_card.py` and `tests/test_manifest_metadata_integration.py`.
    376 passed at that point.
+- **GSA-008** — spatial metadata validation **COMPLETE + ACCEPTED 2026-12-14.**
+  New `src/aerial_seg_lab/data/spatial.py`: optional `[geo]` group
+  (Shapely>=2.0,<3, pyproj>=3.6,<4) added to pyproject.toml (base deps
+  UNCHANGED); lazy imports only in the spatial path. Canonical entry
+  `validate_spatial_metadata(*, crs=None, footprint=None)` ->
+  `SpatialValidationResult` (frozen dataclass: status, detail, crs, footprint,
+  ok, is_error, to_dict; `SPATIAL_SCHEMA_VERSION=1`). 6 statuses, first-match
+  priority: `missing` (not BOTH crs+footprint present) > `unavailable`
+  (both present but shapely/pyproj absent) > `invalid_crs` >
+  `malformed_geometry` > `crs_mismatch` > `valid`. CRS parsed via
+  `pyproj.CRS.from_user_input`; footprint via `shapely.from_wkt` /
+  `shapely.from_geojson` (string; GeoJSON detected by leading `{`/`[`). Mismatch
+  heuristic: geographic CRS -> coords must be |lon|<=180,|lat|<=90; projected
+  CRS -> all-|x|,|y|<=180 degree-scale coords = mismatch. NO geographic info
+  inferred from filenames; NO spatial overlap/buffer/distance/split generation
+  (those are GSA-009/010). `validate_card_spatial(card)` reads
+  `card.crs`/`card.footprint` and delegates. `geo_available()` reflects the
+  [geo] deps. Wired into `manifest.py` `build_run_manifest` as optional
+  `spatial_validation` block (None default -> manifest byte-identical when
+  omitted). Re-exported from data/__init__.py + top-level __init__.py. +32
+  tests: `tests/test_spatial_validation.py` (27) +
+  `tests/test_manifest_spatial_integration.py` (5). 418 passed.
 - **GSA-007** — duplicate/group audit hardening **COMPLETE**. Hardened
    `data/leakage_audit.py`: new `parent_group_overlap` check (hierarchical
    group IDs whose shared parent/ancestor spans >1 split, e.g. `scene-A/tile-01`
@@ -129,7 +157,6 @@ SPEC_ONLY = exists only as a proposal in the 25-file spec.
 - **GSA-017** — CPU end-to-end gate (single combined trace missing).
 
 ### MISSING (not started)
-- **GSA-008** — spatial metadata validation (CRS/footprint).
 - **GSA-009** — spatial overlap & buffer.
 - **GSA-010** — group/spatial split generator.
 - **GSA-013** — calibration & uncertainty (ECE/NLL/Brier/entropy).
@@ -151,9 +178,12 @@ SPEC_ONLY = exists only as a proposal in the 25-file spec.
 ## 4. Owner decisions still required
 
 1. ~~GSA-002 scope~~ — **RESOLVED 2026-12-14.** GSA-002 ACCEPTED by owner.
-2. **Geo dependency (GSA-008/009/010):** approve a lazy geo dependency
-   (`shapely` / `pyproj`). Framework is currently PyYAML + Pillow only; adding
-   one is an explicit, owner-approved decision per the spec's dependency rule.
+2. ~~Geo dependency (GSA-008/009/010)~~ — **RESOLVED 2026-12-14 (GSA-008
+   ACCEPTED).** Decision: `shapely` / `pyproj` are **OPTIONAL and lazily
+   imported** — delivered as the optional `[geo]` group (Shapely>=2.0,<3,
+   pyproj>=3.6,<4) with base dependencies UNCHANGED. They are imported only
+   inside `spatial._parse_crs` / `spatial._parse_footprint`; `geo_available()`
+   reports presence. Ordinary RGB datasets work without `[geo]`.
 3. **Boundary metric definition (GSA-012):** confirm IoU-vs-F1, erosion width,
    and ignore/border handling before implementation.
 4. **Calibration semantics (GSA-013):** confirm ECE binning, NLL clipping,
@@ -166,24 +196,33 @@ SPEC_ONLY = exists only as a proposal in the 25-file spec.
 
 ## 5. Next task
 
-**GSA-002 ACCEPTED; GSA-003 COMPLETE; GSA-006 COMPLETE; GSA-007 COMPLETE.**
+**GSA-002 ACCEPTED; GSA-003 COMPLETE; GSA-006 COMPLETE; GSA-007 COMPLETE;
+GSA-008 COMPLETE + ACCEPTED.**
 GSA-004 (ontology validation) is **verified already COMPLETE**
 (`data/ontology.py`, `data/ontologies.py`, `data/classes.py` + tests) and must
 not be re-implemented.
 
+**GSA-008 is COMPLETE and ACCEPTED by the owner (2026-12-14).** Deliverables:
+new `src/aerial_seg_lab/data/spatial.py` (CRS/footprint validation, 6 statuses,
+lazy `[geo]` imports), `[geo]` optional group in pyproject.toml, `manifest.py`
+`spatial_validation` block, exports in `data/__init__.py` + `__init__.py`,
++32 tests. 418 passed; no-geo import path verified clean. **NOT committed
+(owner deferred the commit). No further GSA-008 scope was added; the plain
+`DatasetCard` crs/footprint strings are acceptable because `spatial.py` owns
+validation.** No CLI behavior was wired (only add it if GSA-009 requires it).
+
 Remaining candidates per owner instruction from the reconciliation:
 
-- **GSA-008** — spatial metadata validation (CRS/footprint). First MISSING
-  task. **Blocked pending owner approval of a lazy geo dependency**
-  (`shapely` / `pyproj`) per owner decision #2. (GSA-006 now stores the
-  CRS/footprint fields but deliberately performs no CRS validation, spatial
-  intersection, buffer, or split generation — those belong to GSA-008/009/010.)
+- **GSA-009** — spatial overlap & buffer. Consumes GSA-008's validated
+  CRS/footprint. **MUST be started as its own separate task (not bundled into
+  GSA-008); await owner go-ahead before starting.**
 - **GSA-011 / GSA-012 / GSA-017** — remaining PARTIAL tasks (canonical metrics,
   boundary metric, CPU end-to-end gate).
-- Other MISSING tasks (GSA-013/014/015/022) are unblocked on data but not yet
-  started.
+- Other MISSING tasks (GSA-010/013/014/015/022) are unblocked on data but not
+  yet started.
 
-Owner to confirm which to start. No GSA-004 re-work.
+GSA-008 is ACCEPTED. Owner to confirm which task to start next (GSA-009
+must be started separately). No GSA-004 re-work.
 
 ---
 

@@ -5,9 +5,8 @@
 **An ontology-aware, reproducible research laboratory for heterogeneous aerial semantic
 segmentation, with a roadmap toward instance and panoptic segmentation.**
 
-Built from the bachelor thesis
-*“Benchmarking State-of-the-Art Semantic Segmentation Models for Urban and Off-Road Aerial Imagery,”*
-and being re-engineered into a tested, scriptable research framework.
+An actively developed, tested, and scriptable research framework for auditable aerial
+segmentation experiments.
 
 <br>
 
@@ -342,10 +341,9 @@ Future phases, in order:
 
 ## Datasets & reference models
 
-The thesis evaluated a set of modern architectures. The legacy reference implementations
-remain in the repository under `models/`; the tested `unet` and `tinysegmenter` entries are
-what the current `aerial-seg` workflow builds on. Reference architectures originally
-benchmarked include U-Net, DeepLabV3+, UPerNet, and Mask2Former.
+Legacy reference implementations remain in the repository under `models/`; the tested
+`unet` and `tinysegmenter` entries are what the current `aerial-seg` workflow builds on.
+Reference architectures include U-Net, DeepLabV3+, UPerNet, and Mask2Former.
 
 - Datasets: [DLR SkyScapes](https://www.dlr.de/en/eoc/about-us/remote-sensing-technology-institute/photogrammetry-and-image-analysis/public-datasets/dlr-skyscapes) ·
   [FLAIR](https://ignf.github.io/FLAIR/FLAIR2/flair_2.html)
@@ -370,7 +368,7 @@ There is no formal citation or publication yet. Until a paper or versioned relea
 please reference the repository directly:
 
 ```bibtex
-@software{aerial_seg_lab,
+@software{geosegaudit,
   title   = {GeoSegAudit: an ontology-aware laboratory for heterogeneous aerial segmentation},
   author  = {Qchiqache, Ryan},
   url     = {https://github.com/RyanQchiqache/Benchmarking-SOTA-Semantic-Semantic-Semantic-Semantic-Semantic},

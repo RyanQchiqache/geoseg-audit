@@ -1,0 +1,239 @@
+# GeoSegAudit — Progress Ledger (GSA-001)
+
+**Purpose:** freeze the verified baseline and record a durable, evidence-backed
+progress ledger so future sessions start from confirmed state, not assumptions.
+This is a *record*, not a plan: every line is backed by executed output or a
+file path + line reference in the live repository.
+**Created:** 2026-12-14
+**Status:** GSA-000 ACCEPTED. GSA-001 baseline FROZEN. GSA-002 ACCEPTED. GSA-003 COMPLETE. GSA-006 COMPLETE. GSA-007 COMPLETE. GSA-008 COMPLETE + ACCEPTED.
+
+---
+
+## 1. Frozen baseline
+
+| Item | Value | Verified |
+|---|---|---|
+| Baseline HEAD (original GSA-001 freeze) | `121fd78` (`121fd789b841f799162e313362a897212cbfa21f`) | `git rev-parse 121fd78` |
+| Current HEAD | `8f70b4b` "Add schema metadata and leakage audit milestones" (GSA-000/002/003/006/007 committed) | `git rev-parse HEAD` |
+| Branch | `main` | `git branch -vv` |
+| Tracked working tree | clean except GSA-008 (below) | `git status --short` |
+| Baseline tag | `thesis-baseline-v1` -> `7171e6e864724ae6a10a3d50f8a6242c16ddbc00` | `git rev-parse thesis-baseline-v1^{commit}` |
+| Test count | **418 passed** (0 failed, 0 errors) — 386 pre-GSA-008 + 32 GSA-008 (27 spatial + 5 manifest integration) | full CPU suite |
+
+### Exact CPU test command (frozen)
+
+```bash
+env PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=2 \
+  bench_venv/bin/python -B -m pytest -q -p no:cacheprovider
+```
+
+### Verified results (this session, 2026-12-14)
+
+- `git diff --check` -> clean, exit 0 (no whitespace / conflict-marker issues).
+- Full CPU suite -> **418 passed in 11.75s** (exit 0) — 386 pre-GSA-008
+  (356 baseline + 2 GSA-003 + 18 GSA-006 + 10 GSA-007) + 32 GSA-008
+  (27 `tests/test_spatial_validation.py` + 5
+  `tests/test_manifest_spatial_integration.py`).
+- Targeted GSA-008: `tests/test_spatial_validation.py` -> **27 passed**;
+  `tests/test_manifest_spatial_integration.py tests/test_manifest.py
+  tests/test_manifest_metadata_integration.py
+  tests/test_manifest_leakage_integration.py tests/test_spatial_validation.py`
+  -> **54 passed** (backward compat confirmed).
+- No-geo import check (shapely/pyproj blocked): package imports cleanly,
+  `geo_available() is False`, `validate_spatial_metadata(crs, footprint)`
+  -> `unavailable` (no `ImportError`), `validate_spatial_metadata()` ->
+  `missing`, `to_dict()` JSON-serialisable.
+
+### Tracked working-tree modifications (intentional, NOT committed)
+
+GSA-000/002/003/006/007 are COMMITTED at `8f70b4b` "Add schema metadata and
+leakage audit milestones" (the current HEAD). Only GSA-008 is still uncommitted
+(ACCEPTED by owner; commit deferred pending owner authorization). None of the
+GSA-008 changes are committed, pushed, or tagged without explicit owner
+authorization:
+
+```
+M pyproject.toml                             (GSA-008: +[geo] optional group shapely/pyproj)
+M src/aerial_seg_lab/data/__init__.py        (GSA-008: +spatial exports)
+M src/aerial_seg_lab/__init__.py             (GSA-008: +spatial top-level exports)
+M src/aerial_seg_lab/manifest.py             (GSA-008: +spatial_validation block)
+?? src/aerial_seg_lab/data/spatial.py        (GSA-008: NEW spatial validation module)
+?? tests/test_spatial_validation.py          (GSA-008: 27 tests)
+?? tests/test_manifest_spatial_integration.py(GSA-008: 5 manifest integration tests)
+```
+
+---
+
+## 2. Untracked local files (present, intentionally NOT committed)
+
+```
+?? .opencode/
+?? AGENTS.md
+?? GeoSegAudit_25_markdown_specs/
+?? docs/AI_HANDOFF.md
+?? docs/AI_MEMORY.md
+?? docs/GEOSegAUDIT_RECONCILIATION.md   (GSA-000 deliverable)
+?? docs/deep-research-report1.md
+?? docs/PROGRESS.md                     (this ledger, new)
+```
+
+These are local/spec/memory artifacts. None are part of the committed baseline;
+they must not be committed, pushed, or tagged without explicit owner authorization.
+
+---
+
+## 3. Task classifications (from GSA-000 reconciliation)
+
+Source: `docs/GEOSegAUDIT_RECONCILIATION.md` (GSA-000 deliverable, accepted).
+Legend: COMPLETE = code + passing tests present; PARTIAL = some acceptance
+surface present; MISSING = no code/tests; BLOCKED = gated on owner/data/budget;
+SPEC_ONLY = exists only as a proposal in the 25-file spec.
+
+### COMPLETE (do not re-implement)
+- **GSA-000** — spec/repo inspection (this reconciliation is its artifact).
+- **GSA-002** — research & protocol review **ACCEPTED** (deliverable:
+  `docs/RESEARCH_REVIEW_GSA002.md`; reference verification table with 2 spec-03
+  corrections, competitor matrix, frozen semantic-v1 scope, novelty boundaries).
+- **GSA-003** — versioned schema inventory **COMPLETE** (deliverable:
+  `docs/SCHEMA_INVENTORY_GSA003.md`; 6 schemas inventoried; +2 compatibility
+  tests in `tests/test_config.py`).
+- **GSA-006** — dataset metadata contract **COMPLETE** (G1). Extended
+  `data/card.py` `DatasetCard` with 5 optional, explicitly nullable fields —
+  `scene_group_id`, `sample_id_provenance`, `crs`, `footprint`,
+  `geography_status` (one of `known`/`unknown`/`unavailable`) — plus a
+  `GEOGRAPHY_STATUSES` constant and a `_geography_status` validator.
+  Backward compatible (all new fields default to `None`, old cards load
+  unchanged). Updated deterministic `card_to_yaml` serialization and the
+  `manifest.py` `dataset_card` block. No geography inferred from filenames;
+  no geospatial dependency added; no CRS validation, spatial intersection,
+  buffer, or split generation implemented. +18 tests across
+   `tests/test_dataset_card.py` and `tests/test_manifest_metadata_integration.py`.
+   376 passed at that point.
+- **GSA-008** — spatial metadata validation **COMPLETE + ACCEPTED 2026-12-14.**
+  New `src/aerial_seg_lab/data/spatial.py`: optional `[geo]` group
+  (Shapely>=2.0,<3, pyproj>=3.6,<4) added to pyproject.toml (base deps
+  UNCHANGED); lazy imports only in the spatial path. Canonical entry
+  `validate_spatial_metadata(*, crs=None, footprint=None)` ->
+  `SpatialValidationResult` (frozen dataclass: status, detail, crs, footprint,
+  ok, is_error, to_dict; `SPATIAL_SCHEMA_VERSION=1`). 6 statuses, first-match
+  priority: `missing` (not BOTH crs+footprint present) > `unavailable`
+  (both present but shapely/pyproj absent) > `invalid_crs` >
+  `malformed_geometry` > `crs_mismatch` > `valid`. CRS parsed via
+  `pyproj.CRS.from_user_input`; footprint via `shapely.from_wkt` /
+  `shapely.from_geojson` (string; GeoJSON detected by leading `{`/`[`). Mismatch
+  heuristic: geographic CRS -> coords must be |lon|<=180,|lat|<=90; projected
+  CRS -> all-|x|,|y|<=180 degree-scale coords = mismatch. NO geographic info
+  inferred from filenames; NO spatial overlap/buffer/distance/split generation
+  (those are GSA-009/010). `validate_card_spatial(card)` reads
+  `card.crs`/`card.footprint` and delegates. `geo_available()` reflects the
+  [geo] deps. Wired into `manifest.py` `build_run_manifest` as optional
+  `spatial_validation` block (None default -> manifest byte-identical when
+  omitted). Re-exported from data/__init__.py + top-level __init__.py. +32
+  tests: `tests/test_spatial_validation.py` (27) +
+  `tests/test_manifest_spatial_integration.py` (5). 418 passed.
+- **GSA-007** — duplicate/group audit hardening **COMPLETE**. Hardened
+   `data/leakage_audit.py`: new `parent_group_overlap` check (hierarchical
+   group IDs whose shared parent/ancestor spans >1 split, e.g. `scene-A/tile-01`
+   vs `scene-A/tile-02` -> parent `scene-A`, ERROR) and new `unavailable_group`
+   check (no group map, INFO) now distinct from `missing_group` (partial map,
+   WARNING). 5 distinguishable categories: exact_duplicate / pair_id /
+   cross_split_group + parent_group_overlap / missing_group / unavailable_group.
+   `_group_ancestors` helper. No CRS/footprint/spatial ops, no new deps. +10
+   tests across `tests/test_leakage_audit.py` (+9) and
+   `tests/test_manifest_leakage_integration.py` (+1). 386 passed.
+- **GSA-004** — ontology validation (`data/ontology.py`, `data/ontologies.py`,
+  `data/classes.py`).
+- **GSA-005** — decoded shared-evaluator regression (golden IoU .5/1, macro
+  .75, coverage .75 in `tests/test_cross_domain_decoded.py`).
+- **GSA-016** — model compatibility + unified train/evaluate/predict CLI
+  (`models/registry.py`, `models/training.py`, `cli.py`).
+
+### PARTIAL (narrow scope before next steps)
+- **GSA-001** — baseline + ledger (this document completes the ledger half;
+  baseline replay is frozen above).
+- **GSA-011** — canonical metrics (union/support/coverage + null semantics).
+- **GSA-012** — boundary metric (legacy Boundary-F1 present; spec Boundary IoU
+  missing).
+- **GSA-017** — CPU end-to-end gate (single combined trace missing).
+
+### MISSING (not started)
+- **GSA-009** — spatial overlap & buffer.
+- **GSA-010** — group/spatial split generator.
+- **GSA-013** — calibration & uncertainty (ECE/NLL/Brier/entropy).
+- **GSA-014** — grouped statistical analysis (pooled bootstrap, paired comparison).
+- **GSA-015** — benchmark result package.
+- **GSA-022** — CI / packaging / license gate.
+
+### BLOCKED (owner / data / budget required)
+- **GSA-018** — FLAIR/SkyScapes data & pilot protocol.
+- **GSA-019** — cross-domain & taxonomy sensitivity.
+- **GSA-020** — split sensitivity.
+- **GSA-021** — multi-seed / reliability.
+
+### SPEC_ONLY
+- **GSA-023** — paper / release evidence.
+
+---
+
+## 4. Owner decisions still required
+
+1. ~~GSA-002 scope~~ — **RESOLVED 2026-12-14.** GSA-002 ACCEPTED by owner.
+2. ~~Geo dependency (GSA-008/009/010)~~ — **RESOLVED 2026-12-14 (GSA-008
+   ACCEPTED).** Decision: `shapely` / `pyproj` are **OPTIONAL and lazily
+   imported** — delivered as the optional `[geo]` group (Shapely>=2.0,<3,
+   pyproj>=3.6,<4) with base dependencies UNCHANGED. They are imported only
+   inside `spatial._parse_crs` / `spatial._parse_footprint`; `geo_available()`
+   reports presence. Ordinary RGB datasets work without `[geo]`.
+3. **Boundary metric definition (GSA-012):** confirm IoU-vs-F1, erosion width,
+   and ignore/border handling before implementation.
+4. **Calibration semantics (GSA-013):** confirm ECE binning, NLL clipping,
+   Brier aggregation, and the "unavailable vs 0" rule.
+5. **Package name:** the committed package is `aerial-seg-lab` while the spec's
+   working name is "GeoSegAudit". A rename is a breaking change (console script
+   + import paths) and must NOT be done without explicit owner approval.
+
+---
+
+## 5. Next task
+
+**GSA-002 ACCEPTED; GSA-003 COMPLETE; GSA-006 COMPLETE; GSA-007 COMPLETE;
+GSA-008 COMPLETE + ACCEPTED.**
+GSA-004 (ontology validation) is **verified already COMPLETE**
+(`data/ontology.py`, `data/ontologies.py`, `data/classes.py` + tests) and must
+not be re-implemented.
+
+**GSA-008 is COMPLETE and ACCEPTED by the owner (2026-12-14).** Deliverables:
+new `src/aerial_seg_lab/data/spatial.py` (CRS/footprint validation, 6 statuses,
+lazy `[geo]` imports), `[geo]` optional group in pyproject.toml, `manifest.py`
+`spatial_validation` block, exports in `data/__init__.py` + `__init__.py`,
++32 tests. 418 passed; no-geo import path verified clean. **NOT committed
+(owner deferred the commit). No further GSA-008 scope was added; the plain
+`DatasetCard` crs/footprint strings are acceptable because `spatial.py` owns
+validation.** No CLI behavior was wired (only add it if GSA-009 requires it).
+
+Remaining candidates per owner instruction from the reconciliation:
+
+- **GSA-009** — spatial overlap & buffer. Consumes GSA-008's validated
+  CRS/footprint. **MUST be started as its own separate task (not bundled into
+  GSA-008); await owner go-ahead before starting.**
+- **GSA-011 / GSA-012 / GSA-017** — remaining PARTIAL tasks (canonical metrics,
+  boundary metric, CPU end-to-end gate).
+- Other MISSING tasks (GSA-010/013/014/015/022) are unblocked on data but not
+  yet started.
+
+GSA-008 is ACCEPTED. Owner to confirm which task to start next (GSA-009
+must be started separately). No GSA-004 re-work.
+
+---
+
+## 6. Guardrails carried into future sessions
+
+- No commit, push, or tag without explicit owner authorization.
+- Preserve unrelated working-tree changes; the tracked tree stays clean.
+- Do not silently modify evaluation semantics or fabricate test results.
+- Keep `SharedLabelMapping` (`data/shared.py`) and `OntologyMapping`
+  (`data/ontology_mapping.py`) separate (different roles).
+- Keep the framework torch-optional at the core; `models/` requires torch and
+  stays lazily imported.
+- Memory files are guidance; source code and executed tests are the source of
+  truth.

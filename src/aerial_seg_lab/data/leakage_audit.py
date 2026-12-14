@@ -5,16 +5,21 @@ not change any training, evaluation, or data-reading behaviour; it only inspects
 a dataset inventory and reports findings. It is deliberately dependency-light
 (hashlib, pathlib, typing) so it stays importable without torch/cv2/rasterio.
 
-It covers four deterministic checks:
+It covers five deterministic checks:
 
 * ``exact_duplicate`` -- two or more samples whose image bytes are byte-for-byte
   identical (cryptographic SHA-256 over the raw file bytes).
 * ``pair_id`` -- image/mask pairing problems within a split: a sample ID that
   appears more than once, or an image without a matching mask / mask without a
   matching image.
-* ``cross_split_group`` / ``missing_group`` -- when optional source-scene or
-  group identifiers are supplied, verify that no single group spans more than
-  one split, and surface samples that lack a group assignment.
+* ``cross_split_group`` / ``parent_group_overlap`` -- when optional source-scene
+  or group identifiers are supplied, verify that no single group (nor any shared
+  parent/ancestor of a hierarchical group such as ``"scene-A/tile-01"``) spans
+  more than one split.
+* ``missing_group`` / ``unavailable_group`` -- surface samples that lack a group
+  assignment (``missing_group``) and, when no group map is provided at all,
+  record that group metadata is unavailable (``unavailable_group``). Both are
+  reported -- never treated as safe.
 * ``perceptual_near_duplicate`` -- *optional*, behind a clear dependency
   boundary: requires the third-party ``imagehash`` package. When it is not
   installed the check is reported as skipped (an ``info`` finding) rather than
@@ -41,7 +46,9 @@ AUDIT_SCHEMA_VERSION = 1
 CHECK_EXACT_DUPLICATE = "exact_duplicate"
 CHECK_PAIR_ID = "pair_id"
 CHECK_CROSS_SPLIT_GROUP = "cross_split_group"
+CHECK_PARENT_GROUP_OVERLAP = "parent_group_overlap"
 CHECK_MISSING_GROUP = "missing_group"
+CHECK_UNAVAILABLE_GROUP = "unavailable_group"
 CHECK_PERCEPTUAL_NEAR_DUPLICATE = "perceptual_near_duplicate"
 
 # Severities, ordered from most to least severe.
@@ -328,58 +335,123 @@ def _dir_id_duplicates(directory: Path, predicate) -> set[str]:
     return {key for key, count in counts.items() if count > 1}
 
 
+def _group_ancestors(group: str) -> tuple[str, ...]:
+    """Return the strict parent/ancestor prefixes of a hierarchical group ID.
+
+    A group such as ``"scene-A/tile-01"`` has ancestor ``"scene-A"``;
+    ``"a/b/c"`` has ``("a", "a/b")``. The group itself is not included, and
+    empty segments are ignored. Non-hierarchical group IDs have no ancestors.
+    """
+
+    parts = [part for part in group.split("/") if part]
+    return tuple("/".join(parts[:i]) for i in range(1, len(parts)))
+
+
+def _group_split_map(
+    inventory: DatasetInventory,
+    group_map: Mapping[str, str],
+) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """Build ``group -> splits`` and ``group -> members`` maps for assigned samples."""
+
+    group_splits: dict[str, set[str]] = {}
+    group_members: dict[str, set[str]] = {}
+    for qualified_id in sorted(_all_image_samples(inventory)):
+        group = group_map.get(qualified_id)
+        if group is None:
+            continue
+        group_splits.setdefault(group, set()).add(_split_of(qualified_id))
+        group_members.setdefault(group, set()).add(qualified_id)
+    return group_splits, group_members
+
+
 def audit_groups(
     inventory: DatasetInventory,
     group_map: Mapping[str, str] | None,
 ) -> tuple[LeakageAuditFinding, ...]:
-    """Verify groups do not cross splits and surface samples lacking a group.
+    """Verify groups (and their parents) do not cross splits.
 
     ``group_map`` maps a qualified sample ID (``"<split>:<sample_id>"``) to a
     group identifier. When it is ``None`` the group checks are skipped and a
-    single ``info`` finding records that no group metadata was provided.
+    single ``info`` finding (``unavailable_group``) records that no group
+    metadata was provided -- it is reported, not treated as safe.
+
+    When a map is supplied two group-leakage checks run:
+
+    * ``cross_split_group`` -- a group present in more than one split.
+    * ``parent_group_overlap`` -- a shared parent/ancestor of a hierarchical
+      group (e.g. ``"scene-A"`` of ``"scene-A/tile-01"``) present in more than
+      one split. Groups that already span splits are attributed to
+      ``cross_split_group`` and not re-reported as parent overlap.
+
+    Samples that lack a group assignment (a partial map) surface as a
+    ``missing_group`` warning.
     """
 
     if group_map is None:
         return (
             LeakageAuditFinding(
-                check=CHECK_MISSING_GROUP,
+                check=CHECK_UNAVAILABLE_GROUP,
                 severity=SEVERITY_INFO,
                 sample_ids=(),
-                detail="no group metadata provided; cross-split group checks skipped",
+                detail=(
+                    "no group metadata provided; cross-split group checks skipped "
+                    "(reported as unavailable, not treated as safe)"
+                ),
             ),
         )
 
-    all_ids = set(_all_image_samples(inventory))
-    group_splits: dict[str, set[str]] = {}
-    group_members: dict[str, set[str]] = {}
-    for qualified_id in sorted(all_ids):
-        group = group_map.get(qualified_id)
-        if group is None:
-            continue
-        split = _split_of(qualified_id)
-        group_splits.setdefault(group, set()).add(split)
-        group_members.setdefault(group, set()).add(qualified_id)
-
+    group_splits, group_members = _group_split_map(inventory, group_map)
     findings: list[LeakageAuditFinding] = []
 
-    # Cross-split groups (a group present in more than one split is leakage).
-    for group in sorted(group_splits, key=str):
+    # Direct cross-split groups (a group present in more than one split).
+    cross_split_groups = {
+        group for group, splits in group_splits.items() if len(splits) > 1
+    }
+    for group in sorted(cross_split_groups):
         splits = group_splits[group]
-        if len(splits) > 1:
-            findings.append(
-                LeakageAuditFinding(
-                    check=CHECK_CROSS_SPLIT_GROUP,
-                    severity=SEVERITY_ERROR,
-                    sample_ids=tuple(sorted(group_members[group])),
-                    detail=(
-                        f"group {group!r} spans {len(splits)} splits: "
-                        f"{', '.join(sorted(splits))}"
-                    ),
-                    splits=tuple(sorted(splits)),
-                )
+        findings.append(
+            LeakageAuditFinding(
+                check=CHECK_CROSS_SPLIT_GROUP,
+                severity=SEVERITY_ERROR,
+                sample_ids=tuple(sorted(group_members[group])),
+                detail=(
+                    f"group {group!r} spans {len(splits)} splits: "
+                    f"{', '.join(sorted(splits))}"
+                ),
+                splits=tuple(sorted(splits)),
             )
+        )
+
+    # Parent/ancestor overlap: a shared hierarchical parent spanning splits.
+    parent_splits: dict[str, set[str]] = {}
+    for group, splits in group_splits.items():
+        for parent in _group_ancestors(group):
+            parent_splits.setdefault(parent, set()).update(splits)
+    for parent in sorted(parent_splits, key=str):
+        splits = parent_splits[parent]
+        if len(splits) < 2:
+            continue
+        members = {
+            qid
+            for group, _splits in group_splits.items()
+            if parent in _group_ancestors(group)
+            for qid in group_members[group]
+        }
+        findings.append(
+            LeakageAuditFinding(
+                check=CHECK_PARENT_GROUP_OVERLAP,
+                severity=SEVERITY_ERROR,
+                sample_ids=tuple(sorted(members)),
+                detail=(
+                    f"parent group {parent!r} spans {len(splits)} splits: "
+                    f"{', '.join(sorted(splits))}"
+                ),
+                splits=tuple(sorted(splits)),
+            )
+        )
 
     # Samples without a group assignment (incomplete group metadata).
+    all_ids = set(_all_image_samples(inventory))
     unassigned = tuple(
         sorted(qualified_id for qualified_id in all_ids if group_map.get(qualified_id) is None)
     )
@@ -596,7 +668,9 @@ __all__ = [
     "CHECK_EXACT_DUPLICATE",
     "CHECK_MISSING_GROUP",
     "CHECK_PAIR_ID",
+    "CHECK_PARENT_GROUP_OVERLAP",
     "CHECK_PERCEPTUAL_NEAR_DUPLICATE",
+    "CHECK_UNAVAILABLE_GROUP",
     "DatasetInventory",
     "LeakageAuditError",
     "LeakageAuditFinding",

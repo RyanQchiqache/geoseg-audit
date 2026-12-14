@@ -196,18 +196,21 @@ def build_run_manifest(
     dataset_card: Any | None = None,
     ontology_mapping: Any | None = None,
     leakage_audit: Any | None = None,
+    spatial_validation: Any | None = None,
 ) -> dict[str, Any]:
     """Build a JSON-serialisable run manifest from a resolved config.
 
     ``dataset_card`` (a :class:`~aerial_seg_lab.data.card.DatasetCard`),
     ``ontology_mapping`` (a
-    :class:`~aerial_seg_lab.data.ontology_mapping.OntologyMapping`), and
-    ``leakage_audit`` (a :class:`~aerial_seg_lab.data.leakage_audit.LeakageAuditReport`)
-    are optional provenance/metadata records. When supplied they are embedded as
-    ``dataset_card``, ``ontology_mapping``, and ``leakage_audit`` blocks
-    respectively; when omitted each is ``None`` and the manifest is byte-for-byte
-    identical to the pre-metadata form, so existing evaluation behaviour is
-    unchanged.
+    :class:`~aerial_seg_lab.data.ontology_mapping.OntologyMapping`),
+    ``leakage_audit`` (a :class:`~aerial_seg_lab.data.leakage_audit.LeakageAuditReport`),
+    and ``spatial_validation`` (a
+    :class:`~aerial_seg_lab.data.spatial.SpatialValidationResult`) are optional
+    provenance/metadata records. When supplied they are embedded as
+    ``dataset_card``, ``ontology_mapping``, ``leakage_audit``, and
+    ``spatial_validation`` blocks respectively; when omitted each is ``None`` and
+    the manifest is byte-for-byte identical to the pre-metadata form, so existing
+    evaluation behaviour is unchanged.
     """
 
     repository_root = Path(repository_root) if repository_root is not None else config.source_path.parent
@@ -233,6 +236,7 @@ def build_run_manifest(
         "dataset_card": None,
         "ontology_mapping": None,
         "leakage_audit": None,
+        "spatial_validation": None,
         "split": None,
         "metrics": dict(metrics) if metrics else None,
         "extras": dict(extras) if extras else None,
@@ -254,6 +258,11 @@ def build_run_manifest(
             "description": dataset_card.description,
             "url": dataset_card.url,
             "source": dataset_card.source,
+            "scene_group_id": dataset_card.scene_group_id,
+            "sample_id_provenance": dataset_card.sample_id_provenance,
+            "crs": dataset_card.crs,
+            "footprint": dataset_card.footprint,
+            "geography_status": dataset_card.geography_status,
         }
 
     if ontology_mapping is not None:
@@ -293,6 +302,9 @@ def build_run_manifest(
 
     if leakage_audit is not None:
         manifest["leakage_audit"] = leakage_audit.to_dict()
+
+    if spatial_validation is not None:
+        manifest["spatial_validation"] = spatial_validation.to_dict()
 
     if split_paths:
         manifest["split"] = {

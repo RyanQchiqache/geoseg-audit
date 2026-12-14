@@ -9,6 +9,7 @@ is unchanged from the pre-metadata form.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -108,6 +109,44 @@ class TestDatasetCardBlock:
         manifest = build_run_manifest(config=config, device="cpu")
 
         assert manifest["dataset_card"] is None
+
+    def test_card_geospatial_fields_are_embedded(self, config: ExperimentConfig) -> None:
+        card = parse_card_document(
+            {
+                "name": "flair",
+                "version": "1.0",
+                "sensor": "airborne multispectral",
+                "geography": "France",
+                "annotation_source": "crowd-sourced",
+                "scene_group_id": "scene01",
+                "sample_id_provenance": "normalized-relative-path",
+                "crs": "EPSG:32631",
+                "footprint": "POLYGON((2.35 48.85, 2.36 48.85, 2.36 48.86, 2.35 48.86, 2.35 48.85))",
+                "geography_status": "known",
+            }
+        )
+        manifest = build_run_manifest(config=config, device="cpu", dataset_card=card)
+
+        block = manifest["dataset_card"]
+        assert block["scene_group_id"] == "scene01"
+        assert block["sample_id_provenance"] == "normalized-relative-path"
+        assert block["crs"] == "EPSG:32631"
+        assert block["footprint"].startswith("POLYGON(")
+        assert block["geography_status"] == "known"
+        assert json.loads(manifest_to_json(manifest))["dataset_card"]["crs"] == "EPSG:32631"
+
+    def test_card_geospatial_fields_default_to_none_when_omitted(
+        self, config: ExperimentConfig
+    ) -> None:
+        card = _card()
+        manifest = build_run_manifest(config=config, device="cpu", dataset_card=card)
+
+        block = manifest["dataset_card"]
+        assert block["scene_group_id"] is None
+        assert block["sample_id_provenance"] is None
+        assert block["crs"] is None
+        assert block["footprint"] is None
+        assert block["geography_status"] is None
 
 
 class TestOntologyMappingBlock:

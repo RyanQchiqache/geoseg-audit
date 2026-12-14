@@ -6,9 +6,10 @@ datasets (``images/{split}`` + ``masks/{split}``) built under ``tmp_path``.
 Covered:
 
 * inventory building (ID normalisation, missing splits);
-* exact byte-identical duplicates (SHA-256) -> ``error``;
+* exact byte-identical duplicates (SHA-256) -> ``error`` (every split pair);
 * mismatched and duplicate image/mask pair IDs -> ``warning``;
-* cross-split groups (``error``) and missing groups (``warning``);
+* cross-split groups (``error``), parent/hierarchical group overlap (``error``),
+  missing groups (``warning``) and unavailable group metadata (``info``);
 * the optional perceptual-hash boundary (``imagehash`` absent -> ``info``);
 * deterministic, JSON/YAML-serialisable reporting.
 
@@ -31,10 +32,13 @@ from aerial_seg_lab.data.leakage_audit import (
     CHECK_EXACT_DUPLICATE,
     CHECK_MISSING_GROUP,
     CHECK_PAIR_ID,
+    CHECK_PARENT_GROUP_OVERLAP,
     CHECK_PERCEPTUAL_NEAR_DUPLICATE,
+    CHECK_UNAVAILABLE_GROUP,
     SEVERITY_ERROR,
     SEVERITY_INFO,
     SEVERITY_WARNING,
+    _group_ancestors,
     build_inventory,
     detect_duplicate_pair_ids,
     perceptual_available,
@@ -161,6 +165,34 @@ def test_identical_bytes_across_splits_are_errors(tmp_path: Path) -> None:
     assert report.error_count == 1
 
 
+def test_identical_bytes_train_vs_test_are_errors(tmp_path: Path) -> None:
+    shared = _png_bytes(21)
+    _write_sample(tmp_path, "train", "s0", image_seed=1, image_bytes=shared)
+    _write_sample(tmp_path, "test", "s0", image_seed=2, image_bytes=shared)
+
+    report = run_leakage_audit(tmp_path, run_perceptual=False)
+    findings = _findings_by_check(report, CHECK_EXACT_DUPLICATE)
+
+    assert len(findings) == 1
+    assert findings[0].sample_ids == ("test:s0", "train:s0")
+    assert findings[0].splits == ("test", "train")
+    assert not report.ok
+
+
+def test_identical_bytes_val_vs_test_are_errors(tmp_path: Path) -> None:
+    shared = _png_bytes(22)
+    _write_sample(tmp_path, "val", "s0", image_seed=1, image_bytes=shared)
+    _write_sample(tmp_path, "test", "s0", image_seed=2, image_bytes=shared)
+
+    report = run_leakage_audit(tmp_path, run_perceptual=False)
+    findings = _findings_by_check(report, CHECK_EXACT_DUPLICATE)
+
+    assert len(findings) == 1
+    assert findings[0].sample_ids == ("test:s0", "val:s0")
+    assert findings[0].splits == ("test", "val")
+    assert not report.ok
+
+
 def test_identical_bytes_within_one_split_are_errors(tmp_path: Path) -> None:
     shared = _png_bytes(9)
     _write_sample(tmp_path, "train", "a", image_seed=1, image_bytes=shared)
@@ -245,14 +277,16 @@ def test_prediction_only_split_has_no_pair_contract(tmp_path: Path) -> None:
 # -- groups ------------------------------------------------------------------
 
 
-def test_no_group_map_yields_info(tmp_path: Path) -> None:
+def test_no_group_map_yields_unavailable_info(tmp_path: Path) -> None:
     _clean_dataset(tmp_path)
     report = run_leakage_audit(tmp_path, run_perceptual=False)
 
-    findings = _findings_by_check(report, CHECK_MISSING_GROUP)
+    findings = _findings_by_check(report, CHECK_UNAVAILABLE_GROUP)
     assert len(findings) == 1
     assert findings[0].severity == SEVERITY_INFO
     assert findings[0].sample_ids == ()
+    # Unavailable (no map) is distinct from missing (partial map).
+    assert _findings_by_check(report, CHECK_MISSING_GROUP) == []
     # No cross-split finding when no group metadata is supplied.
     assert _findings_by_check(report, CHECK_CROSS_SPLIT_GROUP) == []
 
@@ -305,6 +339,117 @@ def test_single_split_group_is_not_a_leakage(tmp_path: Path) -> None:
 
     assert _findings_by_check(report, CHECK_CROSS_SPLIT_GROUP) == []
     assert _findings_by_check(report, CHECK_MISSING_GROUP) == []
+
+
+def test_parent_group_overlap_is_error(tmp_path: Path) -> None:
+    _clean_dataset(tmp_path)
+    # Hierarchical groups that do NOT overlap on the full group ID but share a
+    # parent "scene-A" across train and val: that parent spanning splits is the
+    # leakage the GSA-007 hardening must catch.
+    group_map = {
+        "train:s0": "scene-A/tile-01",
+        "val:s0": "scene-A/tile-02",
+    }
+    report = run_leakage_audit(tmp_path, run_perceptual=False, group_map=group_map)
+
+    findings = _findings_by_check(report, CHECK_PARENT_GROUP_OVERLAP)
+    assert len(findings) == 1
+    assert findings[0].severity == SEVERITY_ERROR
+    assert findings[0].sample_ids == ("train:s0", "val:s0")
+    assert findings[0].splits == ("train", "val")
+    # Distinct from a direct group-ID cross-split collision.
+    assert _findings_by_check(report, CHECK_CROSS_SPLIT_GROUP) == []
+    assert not report.ok
+
+
+def test_parent_group_overlap_three_level(tmp_path: Path) -> None:
+    _clean_dataset(tmp_path)
+    group_map = {
+        "train:s0": "region/scene-A/tile-01",
+        "val:s0": "region/scene-A/tile-02",
+        "test:s0": "region/scene-B/tile-01",
+    }
+    report = run_leakage_audit(tmp_path, run_perceptual=False, group_map=group_map)
+
+    findings = _findings_by_check(report, CHECK_PARENT_GROUP_OVERLAP)
+    parent_tokens = {
+        finding.detail.split("parent group ")[1].split(" spans")[0]
+        for finding in findings
+    }
+    # "region" spans all three splits; "region/scene-A" spans train+val.
+    assert "'region'" in parent_tokens
+    assert "'region/scene-A'" in parent_tokens
+    # scene-B is confined to test -> no leakage for it.
+    assert "'region/scene-B'" not in parent_tokens
+    assert _findings_by_check(report, CHECK_CROSS_SPLIT_GROUP) == []
+
+
+def test_hierarchical_groups_single_split_per_parent_is_clean(tmp_path: Path) -> None:
+    _clean_dataset(tmp_path)
+    group_map = {
+        "train:s0": "scene-A/tile-01",
+        "train:s1": "scene-A/tile-02",  # same parent, single split -> fine
+        "val:s0": "scene-B/tile-01",
+        "test:s0": "scene-C/tile-01",
+    }
+    report = run_leakage_audit(tmp_path, run_perceptual=False, group_map=group_map)
+
+    assert _findings_by_check(report, CHECK_PARENT_GROUP_OVERLAP) == []
+    assert _findings_by_check(report, CHECK_CROSS_SPLIT_GROUP) == []
+    assert _findings_by_check(report, CHECK_MISSING_GROUP) == []
+
+
+def test_group_ancestors_helper() -> None:
+    assert _group_ancestors("scene-A") == ()
+    assert _group_ancestors("scene-A/tile-01") == ("scene-A",)
+    assert _group_ancestors("a/b/c") == ("a", "a/b")
+    # Empty segments ignored, no self-reference.
+    assert _group_ancestors("/a/b") == ("a",)
+
+
+def test_missing_group_distinguished_from_unavailable(tmp_path: Path) -> None:
+    _clean_dataset(tmp_path)
+    # A partial map: some samples unassigned (missing) but a map IS provided,
+    # so this must NOT be reported as unavailable.
+    group_map = {
+        "train:s0": "scene-A/tile-01",
+        "val:s0": "scene-A/tile-02",  # parent overlap across train/val
+        "train:s1": "scene-Z",  # single split, no leakage
+        # test:s0 unassigned -> missing
+    }
+    report = run_leakage_audit(tmp_path, run_perceptual=False, group_map=group_map)
+
+    checks = {f.check for f in report.findings}
+    assert CHECK_PARENT_GROUP_OVERLAP in checks
+    assert CHECK_MISSING_GROUP in checks
+    assert CHECK_UNAVAILABLE_GROUP not in checks
+    assert CHECK_CROSS_SPLIT_GROUP not in checks
+
+    missing = _findings_by_check(report, CHECK_MISSING_GROUP)[0]
+    assert missing.severity == SEVERITY_WARNING
+    assert missing.sample_ids == ("test:s0",)
+
+
+def test_no_group_map_is_unavailable_not_missing(tmp_path: Path) -> None:
+    _clean_dataset(tmp_path)
+    report = run_leakage_audit(tmp_path, run_perceptual=False, group_map=None)
+
+    assert _findings_by_check(report, CHECK_UNAVAILABLE_GROUP)
+    assert _findings_by_check(report, CHECK_MISSING_GROUP) == []
+    assert _findings_by_check(report, CHECK_CROSS_SPLIT_GROUP) == []
+    assert _findings_by_check(report, CHECK_PARENT_GROUP_OVERLAP) == []
+
+
+def test_parent_overlap_report_is_deterministic(tmp_path: Path) -> None:
+    _clean_dataset(tmp_path)
+    group_map = {
+        "train:s0": "region/scene-A/tile-01",
+        "val:s0": "region/scene-A/tile-02",
+        "test:s0": "region/scene-B/tile-01",
+    }
+    a = run_leakage_audit(tmp_path, run_perceptual=False, group_map=group_map)
+    b = run_leakage_audit(tmp_path, run_perceptual=False, group_map=group_map)
+    assert a.to_dict() == b.to_dict()
 
 
 # -- perceptual boundary -----------------------------------------------------

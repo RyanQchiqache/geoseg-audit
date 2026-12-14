@@ -18,6 +18,7 @@ from PIL import Image
 
 from aerial_seg_lab.config.schema import ExperimentConfig, load_experiment_config
 from aerial_seg_lab.data.leakage_audit import (
+    CHECK_PARENT_GROUP_OVERLAP,
     run_leakage_audit,
 )
 from aerial_seg_lab.manifest import build_run_manifest, manifest_to_json
@@ -94,6 +95,18 @@ def _write_leaky_dataset(root: Path) -> None:
             mask_path.write_bytes(buf.getvalue())
 
 
+def _write_parent_overlap_dataset(root: Path) -> None:
+    """Unique bytes per split, but a shared hierarchical parent spanning splits."""
+
+    for split in ("train", "val", "test"):
+        image_path = root / "images" / split / "s0.png"
+        image_path.parent.mkdir(parents=True, exist_ok=True)
+        image_path.write_bytes(_png_bytes(ord(split[0])))
+        mask_path = root / "masks" / split / "s0.png"
+        mask_path.parent.mkdir(parents=True, exist_ok=True)
+        mask_path.write_bytes(_png_bytes(ord(split[0]) + 500))
+
+
 class TestLeakageAuditBlock:
     def test_audit_is_embedded_when_supplied(self, config: ExperimentConfig, tmp_path: Path) -> None:
         _write_leaky_dataset(tmp_path / "data")
@@ -108,6 +121,31 @@ class TestLeakageAuditBlock:
         assert isinstance(block["findings"], list)
         # The exact-duplicate finding is present.
         assert any(f["check"] == "exact_duplicate" for f in block["findings"])
+
+    def test_parent_group_overlap_finding_is_embedded(
+        self, config: ExperimentConfig, tmp_path: Path
+    ) -> None:
+        _write_parent_overlap_dataset(tmp_path / "data")
+        group_map = {
+            "train:s0": "scene-A/tile-01",
+            "val:s0": "scene-A/tile-02",  # shared parent "scene-A" across splits
+            "test:s0": "scene-B/tile-01",  # distinct parent -> no leakage
+        }
+        audit = run_leakage_audit(
+            tmp_path / "data", run_perceptual=False, group_map=group_map
+        )
+        manifest = build_run_manifest(config=config, device="cpu", leakage_audit=audit)
+
+        block = manifest["leakage_audit"]
+        assert block["ok"] is False
+        assert CHECK_PARENT_GROUP_OVERLAP in block["checks"]
+        parent_findings = [
+            f for f in block["findings"] if f["check"] == CHECK_PARENT_GROUP_OVERLAP
+        ]
+        assert len(parent_findings) == 1
+        assert parent_findings[0]["sample_ids"] == ["train:s0", "val:s0"]
+        # Distinct group IDs (not a direct cross-split collision).
+        assert "cross_split_group" not in block["checks"]
 
     def test_audit_block_is_none_when_omitted(self, config: ExperimentConfig) -> None:
         manifest = build_run_manifest(config=config, device="cpu")

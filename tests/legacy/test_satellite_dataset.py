@@ -5,7 +5,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from datasets.satellite_data import (
+from legacy.datasets.satellite_data import (
     SPLIT_ROLE_LABELED,
     SPLIT_ROLE_PREDICTION,
     SatelliteDataset,

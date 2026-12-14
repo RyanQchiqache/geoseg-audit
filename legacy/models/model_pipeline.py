@@ -27,13 +27,13 @@ import transformers
 print("Transformers version:", transformers.__version__)
 from transformers import Mask2FormerForUniversalSegmentation, SegformerForSemanticSegmentation, UperNetForSemanticSegmentation
 
-from visualisation_app import visualisation
-from preprocessing.flair_preprocessing import prepare_datasets_from_csvs
-from preprocessing import dlr_preprocessing
-from models.evaluation import evaluate
-from models.models_factory import build_model
-from utilities import utils
-from utilities.config_loader import load_config
+from apps.visualisation_app import visualisation
+from legacy.preprocessing.flair_preprocessing import prepare_datasets_from_csvs
+from legacy.preprocessing import dlr_preprocessing
+from legacy.models.evaluation import evaluate
+from legacy.models.models_factory import build_model
+from legacy.utilities import utils
+from legacy.utilities.config_loader import load_config
 print(f"Encoders available in smp: {smp.encoders.get_encoder_names()}")
 cfg = load_config("config.yaml")
 

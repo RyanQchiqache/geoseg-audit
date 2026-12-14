@@ -40,8 +40,8 @@ from aerial_seg_lab.data.mappings import (
     FLAIR_12_TO_SHARED_AERIAL_3,
     SKYSCAPES_DENSE_20_TO_SHARED_AERIAL_3,
 )
-from models.evaluation import evaluate
-from models.eval_cross_domain import NUM_SHARED_CLASSES, collapse_logits_to_shared
+from legacy.models.evaluation import evaluate
+from legacy.models.eval_cross_domain import NUM_SHARED_CLASSES, collapse_logits_to_shared
 
 
 def _run_evaluate(model, masks, *, num_classes, mapping=None, collapse_fn=None, device=None):
@@ -273,7 +273,7 @@ def test_in_domain_decoded_preserved_no_mapping():
 # missing) mapping being wired through the caller.
 # ---------------------------------------------------------------------------
 def test_run_all_evaluations_wires_source_mapping_both_directions(monkeypatch):
-    import models.eval_cross_domain as ecd
+    import legacy.models.eval_cross_domain as ecd
 
     calls = []
 

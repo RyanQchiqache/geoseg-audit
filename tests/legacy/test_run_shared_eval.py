@@ -11,7 +11,7 @@ to zero, and adds no false positives to any other shared class.
 import pytest
 import torch
 
-from models.run_domain_shift_cka import NUM_SHARED_CLASSES, run_shared_eval
+from legacy.models.run_domain_shift_cka import NUM_SHARED_CLASSES, run_shared_eval
 
 
 class _FixedLogitsModel(torch.nn.Module):

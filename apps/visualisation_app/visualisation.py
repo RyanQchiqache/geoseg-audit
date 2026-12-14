@@ -2,13 +2,13 @@ import os
 import torch
 import numpy as np
 
-from utilities import utils
-from utilities.utils import COLOR_MAP_dense
+from legacy.utilities import utils
+from legacy.utilities.utils import COLOR_MAP_dense
 from matplotlib import pyplot as plt
 from patchify import unpatchify
 from transformers.modeling_utils import PreTrainedModel
 
-from utilities.config_loader import load_config
+from legacy.utilities.config_loader import load_config
 cfg = load_config("config.yaml")
 
 def visualize_val_predictions(model, val_loader, device, epoch, processor=None, writer=None, num_samples=3):

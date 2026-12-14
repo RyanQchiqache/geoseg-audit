@@ -170,7 +170,7 @@ def load_any_model(
     Uses your universal loader.
     Returns: (model, processor_or_None, is_hf)
     """
-    from visualisation_app.universal_infer import load_model, get_processor
+    from apps.visualisation_app.universal_infer import load_model, get_processor
 
     bundle = load_model(
         model_name=model_name,
@@ -213,7 +213,7 @@ def evaluate_native(
     Calls your models.evaluation.evaluate.
     Must support both SMP and HF models as your evaluate() does.
     """
-    from models.evaluation import evaluate
+    from legacy.models.evaluation import evaluate
     metrics = evaluate(
         model=model,
         dataloader=dataloader,
@@ -445,7 +445,7 @@ def _extract_pairs(ds) -> Tuple[List[Any], List[Any]]:
 
 
 def make_shared_dataset_from_flair(flair_val, *, is_hf_model: bool):
-    from datasets.flair_dataset import FlairDataset
+    from legacy.datasets.flair_dataset import FlairDataset
     imgs, masks = _extract_pairs(flair_val)
     return FlairDataset(
         imgs, masks,
@@ -456,7 +456,7 @@ def make_shared_dataset_from_flair(flair_val, *, is_hf_model: bool):
     )
 
 def make_shared_dataset_from_dlr(dlr_val, *, is_hf_model: bool):
-    from datasets.satellite_data import SatelliteDataset
+    from legacy.datasets.satellite_data import SatelliteDataset
     imgs, masks = _extract_pairs(dlr_val)
     return SatelliteDataset(
         imgs, masks,
@@ -749,8 +749,8 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     # ---- Load config & datasets using your project utilities
-    from utilities.config_loader import load_config
-    from preprocessing import flair_preprocessing, dlr_preprocessing
+    from legacy.utilities.config_loader import load_config
+    from legacy.preprocessing import flair_preprocessing, dlr_preprocessing
 
     cfg = load_config("config.yaml")
 

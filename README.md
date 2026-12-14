@@ -53,6 +53,14 @@ manifest that record exactly what the score does and does not measure.
 See [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) for the verified list and
 [docs/ROADMAP.md](docs/ROADMAP.md) for the plan.
 
+### Legacy compatibility boundary
+
+The canonical framework lives under `src/aerial_seg_lab/`; preserved research
+code lives under `legacy/`, and the UI under `apps/`. Internal code uses these
+canonical paths directly. The former top-level compatibility shims were removed
+in this breaking structure release; external legacy scripts should migrate to
+`legacy.*` and `apps.*` imports.
+
 ---
 
 ## End-to-end workflow

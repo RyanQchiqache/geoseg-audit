@@ -5,10 +5,10 @@ import numpy as np
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../")))
 
-from utilities.augmentation import build_aug_from_cfg
+from legacy.utilities.augmentation import build_aug_from_cfg
 from typing import Tuple, List, Optional
-from datasets.flair_dataset import FlairDataset
-from utilities.utils import load_config
+from legacy.datasets.flair_dataset import FlairDataset
+from legacy.utilities.utils import load_config
 from aerial_seg_lab.data.ontologies import FLAIR_12
 cfg = load_config("config.yaml")
 aug = cfg.augmentation

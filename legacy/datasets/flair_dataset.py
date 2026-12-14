@@ -1,8 +1,8 @@
 import os
 import glob
 import numpy as np
-from datasets.satellite_data import SatelliteDataset
-from utilities import utils
+from legacy.datasets.satellite_data import SatelliteDataset
+from legacy.utilities import utils
 
 
 class FlairDataset(SatelliteDataset):

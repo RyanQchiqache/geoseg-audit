@@ -29,6 +29,7 @@ dist/
 !.env.example
 configs/config.local.yaml
 configs/*.local.yaml
+legacy/configs/*.local.yaml
 
 # Experiment artifacts (keep directory documentation with ! rules if added later)
 outputs/

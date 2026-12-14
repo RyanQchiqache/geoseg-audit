@@ -5,14 +5,14 @@ import numpy as np
 from pathlib import Path
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../")))
-from utilities import utils
-from datasets.satellite_data import SatelliteDataset
+from legacy.utilities import utils
+from legacy.datasets.satellite_data import SatelliteDataset
 from aerial_seg_lab.data.ontologies import SKYSCAPES_DENSE_20
-from utilities.config_loader import load_config
+from legacy.utilities.config_loader import load_config
 cfg = load_config("config.yaml")
 
 patch_size, overlap = 512, 0.5
-from utilities.augmentation import (build_aug_from_cfg)
+from legacy.utilities.augmentation import (build_aug_from_cfg)
 
 aug = cfg.augmentation
 

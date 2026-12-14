@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import json
+from pathlib import Path
 from typing import Iterable, Optional, Dict, Any, Tuple
 from loguru import logger
 
@@ -48,6 +49,11 @@ from aerial_seg_lab.data.mappings import (
     SKYSCAPES_DENSE_20_TO_SHARED_AERIAL_3,
 )
 from aerial_seg_lab.data.ontologies import SHARED_AERIAL_3
+from aerial_seg_lab.manifest import (
+    build_run_manifest,
+    experiment_config_from_legacy,
+    write_run_manifest,
+)
 
 # =========================
 # Constants (sourced from the versioned shared ontology)
@@ -221,6 +227,26 @@ def assert_checkpoint_exists(path: str) -> None:
     if not (os.path.isfile(path) or os.path.isdir(path)):
         raise FileNotFoundError(f"[CKPT ERROR] Checkpoint not found: {path}")
 
+def require_labeled_split(dataset, *, name: str = "") -> None:
+    """Enforce the labeled-versus-prediction split contract at an evaluation entry point.
+
+    A prediction-only split (images without masks) is reserved for inference and must
+    never be used for evaluation. Delegates to the canonical
+    ``SatelliteDataset.require_labels()`` contract when present; for lightweight
+    stand-ins (e.g. test fakes) that lack the method, falls back to the same
+    invariant (``masks is None``) so the guard is robust to either.
+    """
+    require = getattr(dataset, "require_labels", None)
+    if callable(require):
+        require()
+        return
+    if getattr(dataset, "masks", "ABSENT") is None:
+        raise ValueError(
+            f"[SPLIT CONTRACT ERROR] {name or type(dataset).__name__}: split is "
+            f"prediction-only (no masks); it cannot be used for evaluation. "
+            f"Use a labeled split or the prediction workflow."
+        )
+
 def assert_eval_batch_shapes(model, dataloader: DataLoader, device: torch.device, processor=None, name: str = "") -> None:
     """
     Runs a *single batch* through the same inference path as evaluate() would,
@@ -305,6 +331,62 @@ def shared_coverage(native_dataset, mapping) -> float:
 
 
 # =========================
+# Run manifest (Bug 5)
+# =========================
+def save_run_manifest(
+    *,
+    cfg,
+    device,
+    results: Dict[str, Any],
+    manifest_path: Optional[str],
+    model_name: str = "unet",
+    checkpoint_paths: Optional[Dict[str, str]] = None,
+) -> Optional[str]:
+    """Write manifest.json alongside saved metrics.
+
+    Records the resolved legacy configuration, git commit/dirty state, device,
+    seed, the shared-ontology mapping versions, the val split, the actual saved
+    metrics, and the explicit unmapped-prediction/lost-pixel policy. Returns the
+    manifest path, or None when ``manifest_path`` is falsy.
+    """
+    if not manifest_path:
+        return None
+
+    split_paths: Dict[str, str] = {}
+    for key, value in (
+        ("flair_val", getattr(getattr(cfg.data, "flair", None), "val_csv", None)),
+        ("flair_train", getattr(getattr(cfg.data, "flair", None), "train_csv", None)),
+        ("skyscapes_val", f"{getattr(getattr(cfg.data, 'dlr', None), 'root_dir', None)}/SS_Dense/val"),
+    ):
+        if value:
+            split_paths[key] = str(value)
+
+    manifest = build_run_manifest(
+        config=experiment_config_from_legacy(cfg, model_name=model_name),
+        device=str(device),
+        metrics=results,
+        shared_mapping=FLAIR_SHARED,
+        repository_root=Path(_PROJECT_ROOT),
+        split_paths=split_paths,
+        extras={
+            "entrypoint": "models.eval_cross_domain.run_all_evaluations",
+            "checkpoints": checkpoint_paths,
+            "unmapped_prediction_policy": (
+                "unmapped predictions on valid ground-truth pixels are retained as lost "
+                "pixels: counted as false negatives for their true shared class and as "
+                "zero false positives for any other class (never dropped, never fed to "
+                "the shared-class metrics)"
+            ),
+            "prediction_policies": {key: value.get("prediction_policy") for key, value in results.items() if isinstance(value, dict)},
+            "shared_coverages": {key: value.get("shared_coverage") for key, value in results.items() if isinstance(value, dict) and value.get("shared_coverage") is not None},
+        },
+    )
+    out = write_run_manifest(manifest, manifest_path)
+    logger.info(f"Run manifest written to {out}")
+    return str(out)
+
+
+# =========================
 # Main
 # =========================
 def run_all_evaluations(
@@ -317,6 +399,7 @@ def run_all_evaluations(
     num_workers: int = 4,
     pin_memory: bool = True,
     save_json_path: Optional[str] = None,
+    manifest_path: Optional[str] = None,
 ) -> Dict[str, Dict[str, float]]:
     # ---- Checkpoints exist
     assert model_name in ckpts["FLAIR"], f"[CKPT ERROR] Missing {model_name} under CKPTS['FLAIR']"
@@ -335,6 +418,10 @@ def run_all_evaluations(
         model_name=model_name,
     )
 
+    # Split contract: both in-domain val splits must be labeled (prediction-only
+    # splits are reserved for inference and must be rejected before any inference).
+    require_labeled_split(flair_val, name="FLAIR val (in-domain)")
+    require_labeled_split(dlr_val, name="DLR val (in-domain)")
 
     assert_dataset_labels(flair_val, valid_labels=range(12), ignore_index=IGNORE_INDEX, name="FLAIR val (in-domain)")
     assert_dataset_labels(dlr_val,   valid_labels=range(20), ignore_index=IGNORE_INDEX, name="DLR val (in-domain)")
@@ -373,6 +460,11 @@ def run_all_evaluations(
         relabel_fn=relabel_dlr_to_shared,
         is_hf_model=True,
     )
+
+    # Split contract for the shared-ontology splits as well (they are also used for
+    # evaluation and must be labeled, not prediction-only).
+    require_labeled_split(flair_shared, name="FLAIR val (shared)")
+    require_labeled_split(dlr_shared, name="DLR val (shared)")
 
     assert_dataset_labels(flair_shared, valid_labels=range(NUM_SHARED_CLASSES), ignore_index=IGNORE_INDEX, name="FLAIR val (shared)")
     assert_dataset_labels(dlr_shared,   valid_labels=range(NUM_SHARED_CLASSES), ignore_index=IGNORE_INDEX, name="DLR val (shared)")
@@ -471,6 +563,22 @@ def run_all_evaluations(
         os.makedirs(os.path.dirname(save_json_path), exist_ok=True)
         with open(save_json_path, "w") as f:
             json.dump(results, f, indent=2)
+
+    # ---- Bug 5: whenever metrics are saved, the run manifest is saved beside them.
+    if save_json_path or manifest_path:
+        if not manifest_path:
+            manifest_path = os.path.join(os.path.dirname(save_json_path) or ".", "manifest.json")
+        save_run_manifest(
+            cfg=cfg,
+            device=device,
+            results=results,
+            manifest_path=manifest_path,
+            model_name=model_name,
+            checkpoint_paths={
+                "FLAIR": ckpts["FLAIR"][model_name],
+                "DLR": ckpts["DLR"][model_name],
+            },
+        )
 
     return results
 

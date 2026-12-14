@@ -17,7 +17,14 @@ from pathlib import Path
 from typing import Any, Mapping
 
 import aerial_seg_lab
-from aerial_seg_lab.config.schema import ExperimentConfig
+from aerial_seg_lab.config.schema import (
+    DataConfig,
+    ExperimentConfig,
+    ModelConfig,
+    OutputConfig,
+    ProjectConfig,
+    TrainingConfig,
+)
 from aerial_seg_lab.data.shared import SharedLabelMapping
 
 MANIFEST_SCHEMA_VERSION = 1
@@ -87,6 +94,93 @@ def _mapping_ref(mapping: SharedLabelMapping) -> MappingRef:
         source=mapping.source.name,
         target=mapping.target.name,
         train_to_shared=dict(mapping.train_to_shared),
+    )
+
+
+def experiment_config_from_legacy(
+    cfg: Any,
+    *,
+    model_name: str | None = None,
+    config_path: str | Path | None = None,
+) -> ExperimentConfig:
+    """Build a portable ``ExperimentConfig`` from a legacy OmegaConf ``config.yaml``.
+
+    The legacy config (``configs/config.yaml``) predates the strict framework
+    schema and cannot be loaded by ``load_experiment_config``; this adapter maps
+    its ``project``/``model``/``training``/``data`` sections onto the portable
+    schema so that ``build_run_manifest`` can record the *resolved*
+    configuration of a legacy evaluation run. Fields the legacy config does not
+    carry (framework training hyper-parameters, output root) fall back to the
+    schema defaults.
+    """
+
+    def _get(obj: Any, *keys: str) -> Any:
+        for key in keys:
+            if obj is None:
+                return None
+            if isinstance(obj, Mapping):
+                obj = obj.get(key)
+            else:
+                obj = getattr(obj, key, None)
+        return obj
+
+    base = Path(config_path).expanduser().resolve(strict=False) if config_path else Path("configs/config.yaml")
+    project_root = base.parent.parent
+
+    name = (model_name or _get(cfg, "model", "name") or "unet").strip().casefold()
+    backend = "huggingface" if name == "mask2former" else "smp"
+    encoder_name = _get(cfg, "model", "smp", "encoder_name")
+    encoder_weights = _get(cfg, "model", "smp", "encoder_weights")
+    if backend == "huggingface":
+        encoder_name = _get(cfg, "model", "hf", "checkpoint", name) or encoder_name
+        encoder_weights = None
+    in_channels = _get(cfg, "model", "smp", "in_channels")
+
+    flair_raw = _get(cfg, "data", "flair")
+    dlr_root = _get(_get(cfg, "data", "dlr"), "root_dir")
+    data_root = _get(flair_raw, "base_dir") or str(project_root / "data" / "FLAIR")
+    train_csv = _get(flair_raw, "train_csv")
+    val_csv = _get(flair_raw, "val_csv")
+
+    training_raw = cfg.training if hasattr(cfg, "training") else None
+    seed = _get(cfg, "training", "random_seed")
+    if seed is None:
+        seed = _get(cfg, "project", "seed")
+    if not isinstance(seed, int) or isinstance(seed, bool):
+        seed = 42
+
+    def _int(value: Any, default: int) -> int:
+        return value if isinstance(value, int) and not isinstance(value, bool) else default
+
+    return ExperimentConfig(
+        schema_version=1,
+        project=ProjectConfig(
+            name=str(_get(cfg, "project", "name") or "legacy-config"),
+            seed=seed,
+        ),
+        data=DataConfig(
+            adapter="flair",
+            ontology="flair-12",
+            root=Path(data_root).expanduser().resolve(strict=False),
+            train_csv=Path(train_csv).expanduser().resolve(strict=False) if train_csv else None,
+            val_csv=Path(val_csv).expanduser().resolve(strict=False) if val_csv else None,
+        ),
+        model=ModelConfig(
+            name=name,
+            backend=backend,
+            encoder_name=str(encoder_name) if encoder_name else None,
+            encoder_weights=str(encoder_weights) if encoder_weights else None,
+            in_channels=_int(in_channels, 3),
+        ),
+        training=TrainingConfig(
+            batch_size=_int(_get(training_raw, "batch_size"), 4),
+            epochs=_int(_get(training_raw, "num_epochs"), 20),
+            learning_rate=float(_get(training_raw, "learning_rate") or 0.0003),
+            num_workers=_int(_get(training_raw, "num_workers"), 4),
+            device="auto",
+        ),
+        output=OutputConfig(root=project_root / "artifacts"),
+        source_path=base,
     )
 
 

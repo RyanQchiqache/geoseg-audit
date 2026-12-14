@@ -34,7 +34,7 @@ Target: 3–7 focused days
 - [x] Define separate raw-to-shared and train-ID-to-shared maps and review them against official dataset class definitions.
 - [ ] Disable or clearly mark scientifically invalid cross-domain paths until the mappings pass tests.
 - [x] Add an explicit labeled/prediction split role and label guard to `SatelliteDataset`.
-- [ ] Enforce the label guard at evaluation entry points and test that unlabeled data is still accepted for prediction (Bug 4).
+- [x] Enforce the label guard at evaluation entry points and test that unlabeled data is still accepted for prediction (Bug 4).
 - [x] Route native FLAIR and SkyScapes preprocessing through the versioned ontology API.
 - [ ] Make all ordinary image readers return RGB and pair image/mask files by a checked identifier.
 
@@ -117,7 +117,7 @@ run_id/
 The manifest should record package version, git commit and dirty state, seed, device, model/pretrained revision, dataset version, ontology version, split fingerprint, preprocessing, and metric protocol.
 
 - [x] Add and unit-test the run-manifest builder and JSON writer.
-- [ ] Have an actual verification run write `manifest.json` alongside its metrics and test the emitted file (Bug 5).
+- [x] Have an actual verification run write `manifest.json` alongside its metrics and test the emitted file (Bug 5).
 
 ### Exit criteria
 

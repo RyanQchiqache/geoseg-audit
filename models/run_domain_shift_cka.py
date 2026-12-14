@@ -33,6 +33,7 @@ import os
 import json
 import argparse
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 
 import numpy as np
@@ -74,6 +75,11 @@ from aerial_seg_lab.data.ontologies import SHARED_AERIAL_3
 from aerial_seg_lab.data.mappings import (
     FLAIR_12_TO_SHARED_AERIAL_3 as _FLAIR_SHARED,
     SKYSCAPES_DENSE_20_TO_SHARED_AERIAL_3 as _DLR_SHARED,
+)
+from aerial_seg_lab.manifest import (
+    build_run_manifest,
+    experiment_config_from_legacy,
+    write_run_manifest,
 )
 
 SHARED = SHARED_AERIAL_3
@@ -128,6 +134,26 @@ def assert_dataset_labels(dataset, valid_labels: range, ignore_index: int, name:
         _, mask = sample[0], sample[1]
         mask_np = _to_numpy_mask(mask)
         assert_mask_labels(mask_np, valid_labels, ignore_index=ignore_index, name=f"{name}[{i}]")
+
+def require_labeled_split(dataset, *, name: str = "") -> None:
+    """Enforce the labeled-versus-prediction split contract at an evaluation entry point.
+
+    A prediction-only split (images without masks) is reserved for inference and must
+    never be used for evaluation. Delegates to the canonical
+    ``SatelliteDataset.require_labels()`` contract when present; for lightweight
+    stand-ins (e.g. test fakes) that lack the method, falls back to the same
+    invariant (``masks is None``) so the guard is robust to either.
+    """
+    require = getattr(dataset, "require_labels", None)
+    if callable(require):
+        require()
+        return
+    if getattr(dataset, "masks", "ABSENT") is None:
+        raise ValueError(
+            f"[SPLIT CONTRACT ERROR] {name or type(dataset).__name__}: split is "
+            f"prediction-only (no masks); it cannot be used for evaluation. "
+            f"Use a labeled split or the prediction workflow."
+        )
 
 
 # -----------------------------
@@ -637,6 +663,75 @@ def save_qualitative_results(model,model_name, dataloader, device, out_dir, num_
 
 
 # -----------------------------
+# Run manifest (Bug 5)
+# -----------------------------
+def save_run_manifest(
+    *,
+    cfg,
+    device,
+    results: Dict[str, Any],
+    metrics: Dict[str, Any],
+    cka: Dict[str, Any],
+    outdir: str,
+) -> str:
+    """Write manifest.json into ``outdir`` alongside metrics.json / cka.json / run_summary.json.
+
+    Records the resolved legacy configuration, git commit/dirty state, device,
+    seed, the shared-ontology mapping versions used by both directions, the val
+    split, the actual saved metrics + CKA, and the explicit
+    unmapped-prediction/lost-pixel policy applied by ``run_shared_eval``.
+    """
+    split_paths: Dict[str, str] = {}
+    for key, value in (
+        ("flair_val", getattr(getattr(cfg.data, "flair", None), "val_csv", None)),
+        ("flair_train", getattr(getattr(cfg.data, "flair", None), "train_csv", None)),
+        ("skyscapes_val", f"{getattr(getattr(cfg.data, 'dlr', None), 'root_dir', None)}/SS_Dense/val"),
+        ("skyscapes_train", f"{getattr(getattr(cfg.data, 'dlr', None), 'root_dir', None)}/SS_Dense/train"),
+    ):
+        if value:
+            split_paths[key] = str(value)
+
+    manifest = build_run_manifest(
+        config=experiment_config_from_legacy(cfg, model_name="unet"),
+        device=str(device),
+        metrics={
+            "eval": metrics,
+            "cka": cka,
+        },
+        shared_mapping=_FLAIR_SHARED,
+        repository_root=Path(_PROJECT_ROOT),
+        split_paths=split_paths,
+        extras={
+            "entrypoint": "models.run_domain_shift_cka.main",
+            "shared_mappings": {
+                "flair_to_shared": {
+                    "name": _FLAIR_SHARED.name,
+                    "source": _FLAIR_SHARED.source.name,
+                    "target": _FLAIR_SHARED.target.name,
+                    "train_to_shared": {str(k): v for k, v in sorted(_FLAIR_SHARED.train_to_shared.items())},
+                },
+                "skyscapes_to_shared": {
+                    "name": _DLR_SHARED.name,
+                    "source": _DLR_SHARED.source.name,
+                    "target": _DLR_SHARED.target.name,
+                    "train_to_shared": {str(k): v for k, v in sorted(_DLR_SHARED.train_to_shared.items())},
+                },
+            },
+            "unmapped_prediction_policy": (
+                "unmapped predictions on valid ground-truth pixels are retained as lost "
+                "pixels: counted as false negatives for their true shared class and as "
+                "zero false positives for any other class (never dropped, never fed to "
+                "the shared-class confusion matrix); see run_shared_eval and "
+                "compute_iou_from_cm(lost_by_class)"
+            ),
+        },
+    )
+    out = write_run_manifest(manifest, Path(outdir) / "manifest.json")
+    logger.info(f"Run manifest written to {out}")
+    return str(out)
+
+
+# -----------------------------
 # Entry
 # -----------------------------
 def main():
@@ -670,6 +765,11 @@ def main():
         model_name="unet",  # IMPORTANT: dataset loading should not depend on model; keep stable
     )
 
+    # Split contract: both native val splits must be labeled (prediction-only splits
+    # are reserved for inference and must be rejected before any inference / CKA).
+    require_labeled_split(flair_val, name="FLAIR val (native)")
+    require_labeled_split(dlr_val, name="DLR val (native)")
+
     # label sanity
     assert_dataset_labels(flair_val, valid_labels=range(12), ignore_index=IGNORE_INDEX, name="FLAIR val (native)")
     assert_dataset_labels(dlr_val, valid_labels=range(20), ignore_index=IGNORE_INDEX, name="DLR val (native)")
@@ -687,6 +787,11 @@ def main():
     # if your SMP pipeline expects something else, set this to False for UNet evaluation.
     flair_shared = make_shared_dataset_from_flair(flair_val, is_hf_model=True)
     dlr_shared   = make_shared_dataset_from_dlr(dlr_val, is_hf_model=True)
+
+    # Split contract for the shared-ontology splits as well (they are also used for
+    # evaluation and must be labeled, not prediction-only).
+    require_labeled_split(flair_shared, name="FLAIR val (shared)")
+    require_labeled_split(dlr_shared, name="DLR val (shared)")
 
     assert_dataset_labels(flair_shared, valid_labels=range(NUM_SHARED_CLASSES), ignore_index=IGNORE_INDEX, name="FLAIR val (shared)")
     assert_dataset_labels(dlr_shared,   valid_labels=range(NUM_SHARED_CLASSES), ignore_index=IGNORE_INDEX, name="DLR val (shared)")
@@ -819,6 +924,16 @@ def main():
 
     with open(os.path.join(args.outdir, "run_summary.json"), "w") as f:
         json.dump(results, f, indent=2)
+
+    # Bug 5: whenever metrics are saved, the run manifest is saved beside them.
+    save_run_manifest(
+        cfg=cfg,
+        device=device,
+        results=results,
+        metrics=metrics,
+        cka=cka,
+        outdir=args.outdir,
+    )
 
     # concise console summary
     logger.info("\n=== QUICK SUMMARY (paper-relevant) ===")

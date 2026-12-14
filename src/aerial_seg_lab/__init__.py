@@ -17,6 +17,7 @@ from aerial_seg_lab.metrics import (
 )
 from aerial_seg_lab.manifest import (
     build_run_manifest,
+    experiment_config_from_legacy,
     manifest_to_json,
     split_fingerprint,
     write_run_manifest,
@@ -29,6 +30,7 @@ __all__ = [
     "SegmentationReport",
     "build_run_manifest",
     "confusion_matrix",
+    "experiment_config_from_legacy",
     "get_ontology",
     "LabelOntology",
     "manifest_to_json",

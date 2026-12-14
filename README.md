@@ -145,13 +145,13 @@ Recent committed milestones, newest first.
 
 | Date | Milestone | Commit |
 | --- | --- | --- |
-| 2026-12-14 | Unified `train` / `evaluate` / `predict` workflow | [`c170f03`](https://github.com/RyanQchiqache/Benchmarking-SOTA-Semantic-Segmentation-Models-For-Urban-and-Off-Road-Aerial-Imagery/commit/c170f03) |
-| 2026-12-14 | Dataset cards and versioned ontology mappings | [`026bfb4`](https://github.com/RyanQchiqache/Benchmarking-SOTA-Semantic-Segmentation-Models-For-Urban-and-Off-Road-Aerial-Imagery/commit/026bfb4) |
-| 2026-12-14 | Dataset leakage auditing (split & train/val/test separation) | [`31e6cae`](https://github.com/RyanQchiqache/Benchmarking-SOTA-Semantic-Segmentation-Models-For-Urban-and-Off-Road-Aerial-Imagery/commit/31e6cae) |
-| 2026-12-14 | Generic folder dataset onboarding | [`b685375`](https://github.com/RyanQchiqache/Benchmarking-SOTA-Semantic-Semantic-Semantic-Semantic-Semantic/commit/b685375) |
-| 2026-12-14 | CPU train → checkpoint → reload → evaluate smoke test | [`3e42446`](https://github.com/RyanQchiqache/Benchmarking-SOTA-Semantic-Semantic-Semantic-Semantic-Semantic/commit/3e42446) |
-| 2026-12-14 | Model registry and training engine | [`c170f03`](https://github.com/RyanQchiqache/Benchmarking-SOTA-Semantic-Semantic-Semantic-Semantic-Semantic/commit/c170f03) |
-| 2026-12-14 | Phase 0 evaluation correctness (shared-ontology mapping, coverage) | [`0e7c4eb`](https://github.com/RyanQchiqache/Benchmarking-SOTA-Semantic-Semantic-Semantic-Semantic-Semantic/commit/0e7c4eb) |
+| 2026-12-14 | Unified `train` / `evaluate` / `predict` workflow | [`c170f03`](https://github.com/RyanQchiqache/geoseg-audit/commit/c170f03) |
+| 2026-12-14 | Dataset cards and versioned ontology mappings | [`026bfb4`](https://github.com/RyanQchiqache/geoseg-audit/commit/026bfb4) |
+| 2026-12-14 | Dataset leakage auditing (split & train/val/test separation) | [`31e6cae`](https://github.com/RyanQchiqache/geoseg-audit/commit/31e6cae) |
+| 2026-12-14 | Generic folder dataset onboarding | [`b685375`](https://github.com/RyanQchiqache/geoseg-audit/commit/b685375) |
+| 2026-12-14 | CPU train → checkpoint → reload → evaluate smoke test | [`3e42446`](https://github.com/RyanQchiqache/geoseg-audit/commit/3e42446) |
+| 2026-12-14 | Model registry and training engine | [`c170f03`](https://github.com/RyanQchiqache/geoseg-audit/commit/c170f03) |
+| 2026-12-14 | Phase 0 evaluation correctness (shared-ontology mapping, coverage) | [`0e7c4eb`](https://github.com/RyanQchiqache/geoseg-audit/commit/0e7c4eb) |
 
 ---
 
@@ -172,8 +172,8 @@ in the base dependencies.
 
 ```bash
 # 1. Clone
-git clone https://github.com/RyanQchiqache/Benchmarking-SOTA-Semantic-Semantic-Semantic-Semantic-Semantic.git
-cd Benchmarking-SOTA-Semantic-Semantic-Semantic-Semantic-Semantic
+git clone https://github.com/RyanQchiqache/geoseg-audit.git
+cd geoseg-audit
 
 # 2. Create and activate a virtual environment
 python3 -m venv .venv
@@ -371,7 +371,7 @@ please reference the repository directly:
 @software{geosegaudit,
   title   = {GeoSegAudit: an ontology-aware laboratory for heterogeneous aerial segmentation},
   author  = {Qchiqache, Ryan},
-  url     = {https://github.com/RyanQchiqache/Benchmarking-SOTA-Semantic-Semantic-Semantic-Semantic-Semantic},
+  url     = {https://github.com/RyanQchiqache/geoseg-audit},
   version = {0.0.0 (development)},
   year    = {2026},
 }

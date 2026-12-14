@@ -122,16 +122,16 @@ class ConfigSchemaTests(unittest.TestCase):
 
 class LegacyConfigLoaderAnchorTest(unittest.TestCase):
     """Regression: after the restructure move, the legacy config loader must
-    still resolve the repository-root configs/ directory (Step 3 anchor fix).
+    still resolve the repository-root legacy/configs/ directory.
 
     legacy/utilities/config_loader.py computes the root as
     Path(__file__).resolve().parents[2] (utilities -> legacy -> root), so the
-    default <root>/configs/config.yaml still loads from the new location.
+    default <root>/legacy/configs/config.yaml still loads from the new location.
     """
 
     def _repo_root(self):
-        # tests/ -> repo root
-        return Path(__file__).resolve().parents[1]
+        # tests/unit/ -> tests/ -> repo root
+        return Path(__file__).resolve().parents[2]
 
     def test_anchor_parents_2_is_repo_root(self):
         import legacy.utilities.config_loader as cl
@@ -141,8 +141,8 @@ class LegacyConfigLoaderAnchorTest(unittest.TestCase):
     def test_default_config_loads_from_repo_root(self):
         import legacy.utilities.config_loader as cl
         cfg = cl.load_config("config.yaml")
-        self.assertEqual(str(Path(cl.__file__).resolve().parents[2] / "configs" / "config.yaml"),
-                         str(self._repo_root() / "configs" / "config.yaml"))
+        self.assertEqual(str(Path(cl.__file__).resolve().parents[2] / "legacy" / "configs" / "config.yaml"),
+                         str(self._repo_root() / "legacy" / "configs" / "config.yaml"))
         self.assertIn("model", cfg)
         self.assertEqual(cfg.model.name, "unet")
 

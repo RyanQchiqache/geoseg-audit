@@ -6,7 +6,7 @@ Implementation progress for the current phase is tracked in [`PHASE_0_STATUS.md`
 
 ## Verification snapshot · 2026-12-14
 
-The current committed framework passes **182 tests** in `bench_venv`. Phase 0 and Phase 1 items 1–4 are implemented; the archival tag `thesis-baseline-v1` remains at `7171e6e`. AI session memory files are intentionally local and untracked.
+The current framework passes **356 tests** in `bench_venv`. Phase 0 and Phase 1 items 1–7 (the `doctor`, `config`, `data validate`, `train`, `evaluate`, and `predict` commands plus their programmatic APIs, the model registry, training engine, reusable folder adapter, split/leakage auditing, dataset cards, and versioned ontology mappings) are implemented; the archival tag `thesis-baseline-v1` remains at `7171e6e`. Spatial/geographic leakage, uncertainty metrics, benchmark result matrices, and public benchmark experiments remain incomplete. AI session memory files are intentionally local and untracked.
 
 ## Product goal
 
@@ -80,7 +80,7 @@ Target: 2–3 weeks
 
 - [x] Adopt a `src/` layout and `pyproject.toml`.
 - [x] Provide a console command, provisionally `aerial-seg`.
-- [ ] Implement these commands first:
+- [x] Implement these commands first:
 
   ```text
   aerial-seg doctor --config CONFIG
@@ -90,16 +90,16 @@ Target: 2–3 weeks
   aerial-seg predict --checkpoint CKPT --input IMAGE --output DIR
   ```
 
-- [ ] Keep programmatic Python APIs for the same operations; the CLI should be a thin wrapper.
+- [x] Keep programmatic Python APIs for the same operations; the CLI should be a thin wrapper.
 
 ### Stable contracts
 
 - [x] Introduce typed, validated configuration with actionable error messages.
-- [ ] Create dataset and model registries; avoid model-name conditionals spread across modules.
+- [x] Create dataset and model registries; avoid model-name conditionals spread across modules. (Model registry implemented; the dataset adapter contract is the folder adapter below.)
 - [ ] Unify training and inference model construction into one `ModelAdapter`/`ModelBundle` implementation.
 - [ ] Give each dataset adapter an ontology and split manifest.
-- [ ] Provide a reusable folder adapter for `images/{train,val}` and `masks/{train,val}`. Pair files by relative sample ID, require matching image and mask dimensions, and accept single-channel PNG masks carrying integer class IDs. Read class names, raw IDs, and the optional ignore ID from `classes.yaml`. Derive the model's output channels and zero-based training IDs from that file.
-- [ ] Validate that train and validation files are disjoint and detect exact duplicates. When users provide grouping metadata, verify that each source scene, patient, or video belongs to only one split. Require an explicit validation split for the first release.
+- [x] Provide a reusable folder adapter for `images/{train,val}` and `masks/{train,val}`. Pair files by relative sample ID, require matching image and mask dimensions, and accept single-channel PNG masks carrying integer class IDs. Read class names, raw IDs, and the optional ignore ID from `classes.yaml`. Derive the model's output channels and zero-based training IDs from that file.
+- [x] Validate that train and validation files are disjoint and detect exact duplicates. When users provide grouping metadata, verify that each source scene, patient, or video belongs to only one split. Require an explicit validation split for the first release. (Exact-duplicate, mismatched-pair-ID, cross-split grouping, and optional perceptual-hash auditing implemented; spatial/geographic leakage and the hard split-requirement are still open.)
 - [ ] Extract tiling/reconstruction into a tested, model-independent service with overlap handling.
 - [x] Add and unit-test pure confusion-matrix, IoU, and segmentation report functions in `aerial_seg_lab.metrics`.
 - [ ] Use the shared metrics contract consistently in the public evaluation workflow.
@@ -112,9 +112,11 @@ The generic workflow is built in small, independently testable slices:
 2. Folder adapter with relative-ID pairing and prediction-only splits. **Done.**
 3. Folder configuration and lazy custom-ontology resolution. **Done.**
 4. `aerial-seg data validate --config CONFIG` with deterministic JSON output. **Done.**
-5. CPU train/checkpoint/reload/evaluate smoke test.
-6. Public `train`, `evaluate`, and `predict` commands using the same programmatic APIs.
-7. Dataset and model registries, so adding a model or adapter does not require engine conditionals.
+5. CPU train/checkpoint/reload/evaluate smoke test. **Done.**
+6. Public `train`, `evaluate`, and `predict` commands using the same programmatic APIs. **Done.**
+7. Dataset and model registries, so adding a model or adapter does not require engine conditionals. **Done.**
+
+Leakage auditing (split hygiene and train/val/test separation), dataset cards, and versioned ontology mappings are also implemented (see the Verification snapshot above).
 
 Each slice must include synthetic tests, preserve existing FLAIR/SkyScapes behavior, and avoid real-data or network requirements.
 
@@ -208,10 +210,10 @@ Target: 2–4 weeks after Phases 0–2
 
 These are the main additions that turn the framework into a useful community artifact rather than only a training utility:
 
-- [ ] Define a versioned ontology-mapping format with mapping types (`exact`, `merge`, `partial`, `source-only`, `target-only`, `unknown`), provenance, rationale, and reviewer status.
+- [x] Define a versioned ontology-mapping format with mapping types (`exact`, `merge`, `partial`, `source-only`, `target-only`, `unknown`), provenance, rationale, and reviewer status. (Versioned mapping format with provenance, rationale, and source/target-only support implemented; reviewer-status workflow and the full relationship-type taxonomy remain to be formalised.)
 - [ ] Build an ontology-audit report showing which native classes are retained, merged, excluded, or unrepresented in every comparison.
-- [ ] Add a dataset-card contract recording sensor, geography, season, ground sampling distance, annotation source, class definitions, split policy, license, and known limitations.
-- [ ] Add split-leakage auditing using source-scene IDs where available, image hashes/perceptual hashes for near duplicates, and spatial grouping when coordinates or tile metadata exist.
+- [x] Add a dataset-card contract recording sensor, geography, season, ground sampling distance, annotation source, class definitions, split policy, license, and known limitations. (Dataset-card contract implemented; class definitions are carried by the `classes.yaml` ontology.)
+- [ ] Add split-leakage auditing using source-scene IDs where available, image hashes/perceptual hashes for near duplicates, and spatial grouping when coordinates or tile metadata exist. (Partially done: exact-duplicate, pair-ID, and optional perceptual-hash auditing are implemented; **spatial/geographic leakage is not yet implemented**.)
 - [ ] Add annotation-quality diagnostics: invalid labels, class support, connected-component noise, boundary disagreement proxies, and optional human-reviewed audit subsets.
 - [ ] Add reliability reporting: confidence calibration, expected calibration error, entropy/uncertainty maps, abstention or unknown-pixel rates, and bootstrap confidence intervals.
 - [ ] Build a cross-domain result matrix whose cells contain native score, shared score, retained-pixel coverage, unmapped-prediction count, and uncertainty—not just one aggregate mIoU.

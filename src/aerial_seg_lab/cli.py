@@ -105,6 +105,10 @@ def _data_validate_report(config: ExperimentConfig) -> dict[str, object]:
             }
         )
 
+    from aerial_seg_lab.data.leakage_audit import run_leakage_audit
+
+    audit = run_leakage_audit(root, run_perceptual=False)
+
     return {
         "adapter": config.data.adapter,
         "root": str(root),
@@ -113,6 +117,7 @@ def _data_validate_report(config: ExperimentConfig) -> dict[str, object]:
         "sample_counts": dict(report.sample_counts),
         "error_count": report.error_count,
         "ok": report.ok,
+        "leakage_audit": audit.to_dict(),
         "ontology": {
             "name": ontology.name,
             "num_classes": ontology.num_classes,

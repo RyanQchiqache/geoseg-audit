@@ -39,6 +39,18 @@ from aerial_seg_lab.data.ontologies import (
     SKYSCAPES_DENSE_20,
     get_ontology,
 )
+from aerial_seg_lab.data.leakage_audit import (
+    LeakageAuditError,
+    LeakageAuditFinding,
+    LeakageAuditReport,
+    build_inventory,
+    detect_duplicate_pair_ids,
+    perceptual_available,
+    qualify,
+    report_to_yaml,
+    run_leakage_audit,
+    write_report_file,
+)
 from aerial_seg_lab.metrics import (
     SegmentationReport,
     confusion_matrix,
@@ -64,6 +76,9 @@ __all__ = [
     "FolderAdapter",
     "FolderAdapterError",
     "FolderReport",
+    "LeakageAuditError",
+    "LeakageAuditFinding",
+    "LeakageAuditReport",
     "OntologyMapping",
     "OntologyMappingError",
     "Relationship",
@@ -71,8 +86,10 @@ __all__ = [
     "SplitReport",
     "card_to_yaml",
     "validate_folder",
+    "build_inventory",
     "build_run_manifest",
     "confusion_matrix",
+    "detect_duplicate_pair_ids",
     "experiment_config_from_legacy",
     "get_ontology",
     "LabelOntology",
@@ -87,6 +104,10 @@ __all__ = [
     "parse_classes_document",
     "parse_mapping_document",
     "per_class_iou",
+    "perceptual_available",
+    "qualify",
+    "report_to_yaml",
+    "run_leakage_audit",
     "segment_report",
     "SHARED_AERIAL_3",
     "SKYSCAPES_DENSE_20",
@@ -94,6 +115,7 @@ __all__ = [
     "write_card_file",
     "write_classes_file",
     "write_mapping_file",
+    "write_report_file",
     "write_run_manifest",
 ]
 

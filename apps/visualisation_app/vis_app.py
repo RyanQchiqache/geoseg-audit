@@ -4,7 +4,7 @@
 import sys
 from pathlib import Path
 # Add the project root directory to the Python path
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.append(str(ROOT))
 
 # ---- std / third-party ----

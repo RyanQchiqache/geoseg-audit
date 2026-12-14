@@ -120,6 +120,43 @@ class ConfigSchemaTests(unittest.TestCase):
             self.assertIn("Configuration error", error.getvalue())
 
 
+class LegacyConfigLoaderAnchorTest(unittest.TestCase):
+    """Regression: after the restructure move, the legacy config loader must
+    still resolve the repository-root configs/ directory (Step 3 anchor fix).
+
+    legacy/utilities/config_loader.py computes the root as
+    Path(__file__).resolve().parents[2] (utilities -> legacy -> root), so the
+    default <root>/configs/config.yaml still loads from the new location.
+    """
+
+    def _repo_root(self):
+        # tests/ -> repo root
+        return Path(__file__).resolve().parents[1]
+
+    def test_anchor_parents_2_is_repo_root(self):
+        import legacy.utilities.config_loader as cl
+        root = Path(cl.__file__).resolve().parents[2]
+        self.assertEqual(root, self._repo_root())
+
+    def test_default_config_loads_from_repo_root(self):
+        import legacy.utilities.config_loader as cl
+        cfg = cl.load_config("config.yaml")
+        self.assertEqual(str(Path(cl.__file__).resolve().parents[2] / "configs" / "config.yaml"),
+                         str(self._repo_root() / "configs" / "config.yaml"))
+        self.assertIn("model", cfg)
+        self.assertEqual(cfg.model.name, "unet")
+
+    def test_shim_path_loads_same_config(self):
+        from utilities.config_loader import load_config
+        cfg = load_config("config.yaml")
+        self.assertEqual(cfg.model.name, "unet")
+
+    def test_missing_config_raises_file_not_found(self):
+        import legacy.utilities.config_loader as cl
+        with self.assertRaises(FileNotFoundError):
+            cl.load_config("__definitely_absent__.yaml")
+
+
 if __name__ == "__main__":
     unittest.main()
 

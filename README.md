@@ -8,7 +8,9 @@ segmentation, with a roadmap toward instance and panoptic segmentation.**
 An actively developed, tested, and scriptable research framework for auditable aerial
 segmentation experiments.
 
-![GeoSegAudit audited aerial segmentation overview](docs/assets/geosegaudit-audited-aerial-segmentation.png)
+![AI-generated illustrative overview of GeoSegAudit](docs/assets/geosegaudit-audited-aerial-segmentation.png)
+
+> AI-generated illustration; not experimental data.
 
 <br>
 

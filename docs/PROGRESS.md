@@ -278,3 +278,40 @@ must be started separately). No GSA-004 re-work.
   only `aerial_seg_lab` and metadata; `apps/`, `visualisation_app/`, and all
   legacy top-level packages are absent.
 - No commit or push has been made; Step 6 awaits review.
+
+## Repository structure Step 8 — config and environment relocation (in review)
+
+- Branch: `feature/restructure-config-env`, based on updated `main`.
+- Moved `configs/config.yaml` to `legacy/configs/config.yaml` and
+  `requirements.txt` to `legacy/requirements.txt`.
+- Updated `legacy/utilities/config_loader.py` to resolve the relocated legacy
+  configuration while preserving its public API and default filename.
+- Config loading succeeds from the repository root and an external working
+  directory; legacy compatibility imports pass.
+- Full CPU suite: **421 passed, 1 skipped** (CUDA unavailable).
+- A temporary-tree wheel contains 28 entries for `aerial_seg_lab` and metadata
+  only; legacy/config/research/apps files are not packaged.
+- No commit or push has been made; Step 8 awaits review.
+
+## Repository structure Step 9 — unit-test relocation (in review)
+
+- Branch: `feature/restructure-config-env`.
+- Moved the 13 framework unit-test modules specified by the plan into
+  `tests/unit/`; no integration or legacy tests were moved.
+- Updated the relocated config-loader regression's path expectations to reflect
+  `tests/unit/` and the Step 8 `legacy/configs/` location.
+- Full CPU suite: **421 passed, 1 skipped** (CUDA unavailable).
+- Source-only wheel check: 28 entries, with no tests, legacy, configs, apps, or
+  research files packaged.
+- No commit or push has been made; Step 9 awaits review.
+
+## Repository structure Step 10 — integration-test relocation (in review)
+
+- Moved the 12 integration-test modules specified by the plan into
+  `tests/integration/`; unit tests remain in `tests/unit/` and legacy tests
+  remain flat for Step 11.
+- No test assertions or implementation behavior were changed.
+- Full CPU suite: **421 passed, 1 skipped** (CUDA unavailable).
+- Source-only wheel check: 28 entries, with no tests, legacy, configs, apps, or
+  research files packaged.
+- No commit or push has been made; Steps 8–10 await review.

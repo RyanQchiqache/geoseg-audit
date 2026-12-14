@@ -237,3 +237,44 @@ must be started separately). No GSA-004 re-work.
   stays lazily imported.
 - Memory files are guidance; source code and executed tests are the source of
   truth.
+
+## Compatibility-shim verification — 2026-12-14
+
+- Branch: `feature/restructure-verify-legacy-shims`.
+- Legacy import paths for `datasets`, `preprocessing`, `utilities`, and `models`
+  resolve from the repository root and from `/tmp` with the repository on
+  `PYTHONPATH`; corresponding `legacy.*` imports also resolve.
+- The framework source contains no imports of legacy top-level packages.
+- Full CPU suite: **421 passed, 1 skipped** (CUDA unavailable in this shell).
+- Wheel inspection was attempted but blocked because the environment lacks the
+  `build` module and the existing repository `build/` directory is read-only.
+- No files were moved, deleted, or edited by this verification.
+- Result: import/test gates pass; wheel gate remains pending in a writable build
+  environment.
+
+### Wheel gate follow-up
+
+- Built a clean wheel from `git archive HEAD` in a writable temporary tree
+  because the repository's existing `build/` directory is read-only.
+- Wheel contained 28 entries for `aerial_seg_lab` and metadata only.
+- No top-level `datasets/`, `models/`, `preprocessing/`, `utilities/`,
+  `visualisation_app/`, or `legacy/` packages were included.
+- Compatibility verification remains **PASS**: imports pass, tests pass, and
+  wheel package boundaries are clean.
+
+## Repository structure Step 6 — visualisation app (in review)
+
+- Branch: `feature/restructure-visualisation-app`, based on updated main.
+- Moved `visualisation_app/` to `apps/visualisation_app/` with Git history
+  preserved; added the root compatibility shim and `apps/README.md`.
+- Updated only the required `vis_app.py` repository-root anchor from
+  `parents[1]` to `parents[2]`.
+- Legacy and relocated helper-module imports resolve from the repository root
+  and an external working directory. The Streamlit module was syntax/import
+  checked without starting a Streamlit server; direct bare import executes the
+  existing UI script and therefore emits Streamlit bare-mode warnings.
+- Full CPU suite: **421 passed, 1 skipped** (CUDA unavailable).
+- A wheel built from a temporary copy of the current tree contains 28 entries,
+  only `aerial_seg_lab` and metadata; `apps/`, `visualisation_app/`, and all
+  legacy top-level packages are absent.
+- No commit or push has been made; Step 6 awaits review.

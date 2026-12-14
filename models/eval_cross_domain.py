@@ -424,6 +424,7 @@ def run_all_evaluations(
         ignore_index=IGNORE_INDEX,
         processor=proc,
         collapse_fn=lambda logits: collapse_logits_to_shared(logits, FLAIR_SHARED),
+        mapping=FLAIR_SHARED,
         log_prefix="FLAIR→DLR",
     )
     # Disclose the retained-pixel coverage of the *target* (DLR) split under the
@@ -458,6 +459,7 @@ def run_all_evaluations(
         ignore_index=IGNORE_INDEX,
         processor=proc,
         collapse_fn=lambda logits: collapse_logits_to_shared(logits, DLR_SHARED),
+        mapping=DLR_SHARED,
         log_prefix="DLR→FLAIR",
     )
     # Disclose the retained-pixel coverage of the *target* (FLAIR) split under

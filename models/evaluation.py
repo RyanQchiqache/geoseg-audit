@@ -8,6 +8,35 @@ from torchmetrics.classification import MulticlassJaccardIndex, MulticlassAccura
 import numpy as np
 
 
+def compute_iou_from_cm(cm, lost_by_class=None):
+    """Per-class IoU and macro mIoU from a confusion matrix plus a lost count.
+
+    Reuses Bug 1's separate lost-count approach (see ``models.run_domain_shift_cka``):
+    ``cm[true, pred]`` counts *mapped* predictions only, while ``lost_by_class[c]``
+    counts valid (retained) ground-truth pixels of class c whose prediction was
+    unmapped. A lost pixel is a false negative for its true class c and adds zero
+    false positives to any other class, so it drives the true class's IoU down
+    without distorting the others. A class with a false positive has IoU 0 (empty
+    intersection over non-empty union); only a class with an empty union (no
+    ground-truth and no predicted pixels) is absent, yields ``nan``, and is
+    excluded from the macro mean.
+    """
+    cm = np.asarray(cm)
+    lost = np.zeros(cm.shape[0], dtype=np.int64) if lost_by_class is None else np.asarray(lost_by_class).astype(np.int64)
+    per_class = []
+    for k in range(cm.shape[0]):
+        tp = int(cm[k, k])
+        fp = int(cm[:, k].sum()) - tp
+        fn = int(cm[k, :].sum()) - tp + int(lost[k])
+        denom = tp + fp + fn
+        per_class.append((tp / denom) if denom > 0 else float("nan"))
+    if any(v == v for v in per_class):
+        miou = float(np.nanmean(per_class))
+    else:
+        miou = 0.0
+    return miou, per_class
+
+
 def evaluate(
     model: torch.nn.Module,
     dataloader,
@@ -20,6 +49,7 @@ def evaluate(
     ignore_index: int = 255,
     rare_class_ids: Optional[Sequence[int]] = None,
     processor: Optional[object] = None,  # HF processor for Mask2Former/SegFormer, etc.
+    mapping: Optional[object] = None,  # SharedLabelMapping: native train-ID -> shared, for decoded (post-argmax) predictions
     boundary_tolerance_px: int = 3,
     log_prefix: str = "Val",
 ) -> Dict[str, float]:
@@ -36,7 +66,18 @@ def evaluate(
     Notes:
     - Uses torchmetrics with ignore_index for consistent denominators.
     - Works for SMP models (expects logits [B, C, H, W]) and HF models via `processor`.
+    - 4D logits path: ``collapse_fn`` aggregates native scores into shared scores *before* argmax.
+    - 3D decoded path (e.g. Mask2Former): the model's native train IDs are mapped to shared IDs
+      *after* argmax via ``mapping``; a decoded pixel that maps to ignore on valid ground truth
+      is tallied as a false negative for its true class (Bug 1's lost-count approach) so it is
+      neither dropped (which would inflate the score) nor passed to the 3-class metric (crash).
+    - In-domain evaluation (no ``mapping``/``collapse_fn``) is unchanged.
     - Measures latency as average forward-pass time per image (including HF preprocessing if used).
+    - ``prediction_policy`` records how the source model's output was converted into the
+      evaluated label space, so saved JSON distinguishes pre-argmax score aggregation
+      (``"pre_argmax_score_aggregation"``, 4D logits + ``collapse_fn``) from post-argmax
+      label mapping (``"post_argmax_label_mapping"``, decoded predictions + ``mapping``);
+      in-domain runs report ``"identity"``.
     """
 
     model.eval()
@@ -67,6 +108,23 @@ def evaluate(
     bf1_tp = 0
     bf1_fp = 0
     bf1_fn = 0
+
+    # Decoded-prediction lost-count accumulators (Bug 1 approach, per shared true class):
+    # a decoded pixel whose native train ID has no shared entry (maps to ignore) on a
+    # valid (retained) GT pixel is a false negative for its true class, with zero false
+    # positives for any other class. Tracked separately because it must NOT be fed to the
+    # 3-class torchmetrics (255 crashes) and must NOT be dropped (that would inflate the score).
+    # Decoded (post-argmax) shared mapping path. When a model yields already-decoded
+    # predictions (e.g. Mask2Former) the shared mapping must be applied to the label IDs
+    # rather than to the (absent) logits. Those pixels are then accumulated with Bug 1's
+    # separate lost-count approach instead of torchmetrics, because a decoded pixel whose
+    # native ID has no shared entry becomes ignore (255), which would crash the 3-class
+    # metric if passed through, and would inflate the score if simply dropped.
+    use_decoded_mapping = mapping is not None
+    cm = torch.zeros(num_classes, num_classes, dtype=torch.int64) if use_decoded_mapping else None
+    lost = torch.zeros(num_classes, dtype=torch.int64) if use_decoded_mapping else None
+    used_decoded = False
+    policies_seen: set = set()
 
     # Rare-class accumulators (compute per-batch IoU for rare subset, then average)
     have_rare = rare_class_ids is not None and len(rare_class_ids) > 0
@@ -216,6 +274,16 @@ def evaluate(
                 preds = torch.argmax(logits, dim=1)  # [B,H,W]
             elif out.dim() == 3:
                 preds = out.long()  # already per-pixel class IDs [B,H,W]
+                if use_decoded_mapping:
+                    # Post-argmax mapping: the decoded output carries the *source model's*
+                    # native train IDs (e.g. FLAIR 0..11 / DLR 0..19), not shared IDs. Map
+                    # native -> shared; unmapped native IDs become ignore (255) and are
+                    # handled via the lost-count path below, never fed to the 3-class metric.
+                    preds_np = preds.detach().cpu().numpy()
+                    preds = torch.from_numpy(
+                        mapping.remap_train_mask(preds_np)
+                    ).to(device=device, dtype=torch.long)
+                    used_decoded = True
             else:
                 raise RuntimeError(f"Unexpected model output shape: {tuple(out.shape)}")
 
@@ -230,11 +298,34 @@ def evaluate(
             total_forward_time_s += (end - start)
             total_images += images.size(0)
 
-            # ---- Torchmetrics updates: feed full tensors (metrics handle ignore_index)
-            iou_macro.update(preds, masks)
-            iou_per_class.update(preds, masks)
-            acc_macro.update(preds, masks)
-            acc_micro.update(preds, masks)
+            # ---- Metric updates.
+            # Torchmetrics path (in-domain, or 4D-logits cross-domain after collapse_fn):
+            # the model's predictions are already in the target (shared) label space and
+            # contain no out-of-range IDs, so the full tensors can be fed to torchmetrics,
+            # which handle ignore_index for consistent denominators.
+            #
+            # Decoded-prediction path (cross-domain 3D): a pixel whose native train ID has
+            # no shared entry is now ignore (255). Feeding 255 to the 3-class metric would
+            # crash, and dropping the pixel would inflate the score. Instead accumulate a
+            # confusion matrix of *mapped* predictions plus a per-true-class lost count
+            # (Bug 1's approach): unmapped-on-valid-GT pixels count as false negatives for
+            # their true class and add no false positives to any other class.
+            if use_decoded_mapping and out.dim() == 3:
+                policies_seen.add("post_argmax_label_mapping")
+                valid = masks != ignore_index
+                mapped = valid & (preds != ignore_index)
+                flat = num_classes * masks[mapped].long() + preds[mapped].long()
+                cm += torch.bincount(flat, minlength=num_classes * num_classes).reshape(
+                    num_classes, num_classes
+                ).cpu()
+                lost += torch.bincount(masks[valid & ~mapped].long(), minlength=num_classes).cpu()
+            else:
+                if out.dim() == 4 and collapse_fn is not None:
+                    policies_seen.add("pre_argmax_score_aggregation")
+                iou_macro.update(preds, masks)
+                iou_per_class.update(preds, masks)
+                acc_macro.update(preds, masks)
+                acc_micro.update(preds, masks)
 
             # ---- Boundary-F1 accumulation (per image)
             # Compute on each image to avoid huge memory; ignore_index handled internally in helper
@@ -246,7 +337,7 @@ def evaluate(
                 bf1_fn += fn
 
             # ---- Rare-class mIoU (optional)
-            if have_rare:
+            if have_rare and not (use_decoded_mapping and out.dim() == 3):
                 # Per-class IoU for this batch (vector), then select rare IDs that appear in dataset taxonomy
                 batch_iou = MulticlassJaccardIndex(
                     num_classes=num_classes, average=None, ignore_index=ignore_index
@@ -262,10 +353,23 @@ def evaluate(
                 del batch_iou
 
     # -------- Compute final metrics
-    miou_macro = float(iou_macro.compute().item())
-    per_class_ious = iou_per_class.compute()  # tensor [C]
-    oa_macro = float(acc_macro.compute().item())
-    oa_micro = float(acc_micro.compute().item())
+    if used_decoded:
+        # Decoded-prediction path: derive IoU from the mapped confusion matrix plus the
+        # separate lost count (Bug 1's approach). A pixel whose decoded native train ID
+        # has no shared entry lands on ignore (255); it is a false negative for its true
+        # (retained) shared class and adds zero false positives to any other class, so it
+        # drives the true class's IoU down without distorting the others. These pixels are
+        # never passed to the 3-class torchmetrics (which would crash on 255) and are not
+        # silently dropped (which would inflate the score).
+        miou_macro, per_class_list = compute_iou_from_cm(cm.numpy(), lost.numpy())
+        per_class_ious = torch.tensor(per_class_list, dtype=torch.float32)
+        oa_macro = float("nan")  # not reported on the decoded (post-argmax) path
+        oa_micro = float("nan")
+    else:
+        miou_macro = float(iou_macro.compute().item())
+        per_class_ious = iou_per_class.compute()  # tensor [C]
+        oa_macro = float(acc_macro.compute().item())
+        oa_micro = float(acc_micro.compute().item())
 
     # Boundary F1
     if (bf1_tp + bf1_fp + bf1_fn) == 0:
@@ -328,8 +432,10 @@ def evaluate(
 
     return {
         "mIoU_macro": miou_macro,
+        "per_class_iou": [float(v) for v in per_class_ious.tolist()],
         "OA_micro": oa_micro,
         "OA_macro": oa_macro,
+        "prediction_policy": "+".join(sorted(policies_seen)) if policies_seen else "identity",
         "BoundaryF1_px": float(boundary_tolerance_px),
         "BoundaryF1": float(boundary_f1),
         "mIoU_rare": float(miou_rare),

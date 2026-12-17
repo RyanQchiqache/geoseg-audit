@@ -127,6 +127,19 @@ from aerial_seg_lab.data.staging import (
     cleanup_staging,
     write_staging_report,
 )
+from aerial_seg_lab.data.tiling import (
+    TILING_SCHEMA_VERSION,
+    DEFAULT_IMAGE_PAD_VALUE,
+    DEFAULT_MASK_PAD_VALUE,
+    MANIFEST_FILE_NAME,
+    SUPPORTED_IMAGE_MODES,
+    TilingError,
+    TileRecord,
+    TilingReport,
+    tile_dataset,
+    write_tile_manifest,
+    read_tile_manifest,
+)
 
 __all__ = [
     "AUDIT_SCHEMA_VERSION",
@@ -216,6 +229,17 @@ __all__ = [
     "stage_dataset",
     "cleanup_staging",
     "write_staging_report",
+    "TILING_SCHEMA_VERSION",
+    "DEFAULT_IMAGE_PAD_VALUE",
+    "DEFAULT_MASK_PAD_VALUE",
+    "MANIFEST_FILE_NAME",
+    "SUPPORTED_IMAGE_MODES",
+    "TilingError",
+    "TileRecord",
+    "TilingReport",
+    "tile_dataset",
+    "write_tile_manifest",
+    "read_tile_manifest",
     "ONBOARDING_SCHEMA_VERSION",
     "PLACEHOLDER_PREFIX",
     "DEFAULT_IGNORE_INDEX",

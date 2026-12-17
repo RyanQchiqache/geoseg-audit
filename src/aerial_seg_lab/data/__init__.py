@@ -99,6 +99,21 @@ from aerial_seg_lab.data.intake import (
     inspect_dataset,
     write_inspection_report,
 )
+from aerial_seg_lab.data.onboarding import (
+    METADATA_FILE_NAMES,
+    ONBOARDING_SCHEMA_VERSION,
+    PLACEHOLDER_PREFIX,
+    DEFAULT_IGNORE_INDEX,
+    ClassMeta,
+    ClassMetadata,
+    OnboardingError,
+    OnboardingReport,
+    OnboardingWarning,
+    build_draft_ontology,
+    onboard_dataset,
+    read_class_metadata,
+    write_onboarding_report,
+)
 
 __all__ = [
     "AUDIT_SCHEMA_VERSION",
@@ -111,9 +126,12 @@ __all__ = [
     "CHECK_PERCEPTUAL_NEAR_DUPLICATE",
     "CHECK_UNAVAILABLE_GROUP",
     "ClassDefinition",
+    "ClassMeta",
+    "ClassMetadata",
     "ClassesFileError",
     "BUILTIN_ONTOLOGIES",
     "INTAKE_SCHEMA_VERSION",
+    "METADATA_FILE_NAMES",
     "BUILTIN_SHARED_MAPPINGS",
     "DatasetCard",
     "DatasetCardError",
@@ -174,6 +192,15 @@ __all__ = [
     "SKYSCAPES_DENSE_20_TO_SHARED_AERIAL_3",
     "SKYSCAPES_DENSE_20",
     "SharedLabelMapping",
+    "ONBOARDING_SCHEMA_VERSION",
+    "PLACEHOLDER_PREFIX",
+    "DEFAULT_IGNORE_INDEX",
+    "OnboardingError",
+    "OnboardingReport",
+    "OnboardingWarning",
+    "build_draft_ontology",
+    "onboard_dataset",
+    "read_class_metadata",
     "validate_card_spatial",
     "validate_folder",
     "validate_spatial_metadata",
@@ -181,6 +208,7 @@ __all__ = [
     "write_classes_file",
     "write_mapping_file",
     "write_inspection_report",
+    "write_onboarding_report",
     "write_report_file",
 ]
 

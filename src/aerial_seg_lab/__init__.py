@@ -90,6 +90,16 @@ from aerial_seg_lab.data.tiling import (
     write_tile_manifest,
     read_tile_manifest,
 )
+from aerial_seg_lab.data.reconstruction import (
+    RECONSTRUCTION_SCHEMA_VERSION,
+    RECONSTRUCTION_MANIFEST_NAME,
+    ReconstructionError,
+    ReconstructionReport,
+    reconstruct_predictions,
+    reconstruct_dataset,
+    save_reconstruction,
+    write_reconstruction_report,
+)
 from aerial_seg_lab.metrics import (
     SegmentationReport,
     confusion_matrix,
@@ -181,6 +191,14 @@ __all__ = [
     "tile_dataset",
     "write_tile_manifest",
     "read_tile_manifest",
+    "RECONSTRUCTION_SCHEMA_VERSION",
+    "RECONSTRUCTION_MANIFEST_NAME",
+    "ReconstructionError",
+    "ReconstructionReport",
+    "reconstruct_predictions",
+    "reconstruct_dataset",
+    "save_reconstruction",
+    "write_reconstruction_report",
     "split_fingerprint",
     "write_card_file",
     "write_classes_file",

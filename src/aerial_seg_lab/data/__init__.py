@@ -140,6 +140,16 @@ from aerial_seg_lab.data.tiling import (
     write_tile_manifest,
     read_tile_manifest,
 )
+from aerial_seg_lab.data.reconstruction import (
+    RECONSTRUCTION_SCHEMA_VERSION,
+    RECONSTRUCTION_MANIFEST_NAME,
+    ReconstructionError,
+    ReconstructionReport,
+    reconstruct_predictions,
+    reconstruct_dataset,
+    save_reconstruction,
+    write_reconstruction_report,
+)
 
 __all__ = [
     "AUDIT_SCHEMA_VERSION",
@@ -240,6 +250,14 @@ __all__ = [
     "tile_dataset",
     "write_tile_manifest",
     "read_tile_manifest",
+    "RECONSTRUCTION_SCHEMA_VERSION",
+    "RECONSTRUCTION_MANIFEST_NAME",
+    "ReconstructionError",
+    "ReconstructionReport",
+    "reconstruct_predictions",
+    "reconstruct_dataset",
+    "save_reconstruction",
+    "write_reconstruction_report",
     "ONBOARDING_SCHEMA_VERSION",
     "PLACEHOLDER_PREFIX",
     "DEFAULT_IGNORE_INDEX",

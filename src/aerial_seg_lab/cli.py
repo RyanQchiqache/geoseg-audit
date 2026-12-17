@@ -6,11 +6,21 @@ import argparse
 import json
 import platform
 import sys
+import shutil
+import shlex
+import yaml
 from importlib.util import find_spec
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from aerial_seg_lab import __version__
 from aerial_seg_lab.config import ConfigError, ExperimentConfig, load_experiment_config
+from aerial_seg_lab.data import (
+    DEFAULT_MAX_ARCHIVE_BYTES,
+    DEFAULT_MAX_EXTRACTED_BYTES,
+    DEFAULT_MAX_FILE_COUNT,
+    TilingError,
+)
 from aerial_seg_lab.data.ontologies import BUILTIN_ONTOLOGIES, get_ontology
 
 if TYPE_CHECKING:
@@ -127,6 +137,165 @@ def _data_validate_report(config: ExperimentConfig) -> dict[str, object]:
     }
 
 
+def _init_report(
+    source: str | Path,
+    *,
+    output: str | Path | None = None,
+    staging_root: str | Path | None,
+    copy_directory: bool,
+    project_name: str | None,
+    seed: int,
+    device: str,
+    in_channels: int | None,
+    max_archive_bytes: int,
+    max_extracted_bytes: int,
+    max_file_count: int,
+) -> dict[str, object]:
+    """Run staging -> inspection -> onboarding and combine the reports.
+
+    The public staging/inspection/onboarding APIs are reused verbatim; this only
+    sequences them and gathers their (already deterministic, timestamp-free)
+    report dicts. ``onboard_dataset`` raises on a malformed dataset, so the
+    caller maps the domain error to a non-zero exit.
+    """
+
+    from aerial_seg_lab.data import inspect_dataset, onboard_dataset, stage_dataset
+
+    staging = stage_dataset(
+        source,
+        staging_root=staging_root,
+        copy_directory=copy_directory,
+        inspect=False,
+        onboard=False,
+        max_archive_bytes=max_archive_bytes,
+        max_extracted_bytes=max_extracted_bytes,
+        max_file_count=max_file_count,
+    )
+    root = Path(staging.detected_dataset_root)
+    if output is not None:
+        destination = Path(output).expanduser().resolve()
+        root = root.resolve()
+        if destination != root:
+            if destination.is_relative_to(root) or root.is_relative_to(destination):
+                raise ValueError("Project output and source must not contain one another")
+            if destination.exists():
+                raise ValueError("Project output already exists; initialize that project in place to preserve it")
+            if any(path.is_symlink() for path in root.rglob('*')):
+                raise ValueError("Project copying does not support symbolic links")
+            shutil.copytree(root, destination)
+            root = destination
+    inspection = inspect_dataset(root)
+    if not inspection.ok:
+        raise ValueError("Dataset inspection failed; correct pairing and dimensions before initialization")
+    onboarding = onboard_dataset(
+        root,
+        project_name=project_name,
+        seed=seed,
+        device=device,
+        in_channels=in_channels,
+    )
+    payload: dict[str, object] = {
+        "command": "init",
+        "ok": True,
+        "dataset_root": root.as_posix(),
+        "classes_yaml": onboarding.classes_yaml.as_posix(),
+        "config_yaml": onboarding.config_yaml.as_posix(),
+        "staging": staging.to_dict(),
+        "inspection": inspection.to_dict(),
+        "onboarding": onboarding.to_dict(),
+    }
+    report_path = root / "initialization_manifest.json"
+    payload["manifest_path"] = str(report_path)
+    report_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return payload
+
+
+def _prepare_report(
+    config_path: str,
+    *,
+    tile_size: int,
+    overlap: float | None,
+    stride: int | None,
+    image_pad_value: int,
+    mask_pad_value: int,
+    reject_small: bool,
+    output_root: str | Path | None,
+    splits: tuple[str, ...] | None,
+) -> dict[str, object]:
+    """Validate a config, validate its folder splits, optionally tile, and record.
+
+    Reuses the existing config loader, folder adapter, tiling service and the
+    :func:`_data_validate_report` audit helper; emits a deterministic preparation
+    manifest with no timestamps or machine-specific values.
+    """
+
+    from aerial_seg_lab.data import TilingReport, tile_dataset
+
+    config = load_experiment_config(config_path, check_paths=True)
+    if config.data.adapter != "folder":
+        raise ConfigError(
+            f"prepare supports the 'folder' adapter only, got {config.data.adapter!r}"
+        )
+    root = config.data.root
+    data_report = _data_validate_report(config)
+    if not data_report["ok"]:
+        raise ConfigError("Dataset validation failed; no tiles produced")
+
+    tiling_report: TilingReport | None = None
+    if tile_size is not None:
+        tiling_report = tile_dataset(
+            root,
+            tile_size=tile_size,
+            overlap=overlap,
+            stride=stride,
+            image_pad_value=image_pad_value,
+            mask_pad_value=mask_pad_value,
+            reject_small=reject_small,
+            output_root=output_root,
+            splits=list(splits) if splits is not None else None,
+        )
+
+    prepared_config = config.source_path
+    artifact_root = config.source_path.parent
+    if tiling_report is not None:
+        if not tiling_report.ok or not tiling_report.tiles:
+            raise ConfigError("Tiling failed or produced no tiles; no prepared config written")
+        artifact_root = Path(tiling_report.output_root).resolve()
+        prepared_config = artifact_root / "prepared_config.yaml"
+        document = config.as_dict()
+        document.pop("source_path", None)
+        document["data"]["root"] = str(artifact_root)
+        document["data"]["classes_yaml"] = str(config.data.classes_yaml.resolve())
+        serialized = yaml.safe_dump(document, sort_keys=True)
+        if prepared_config.exists() and prepared_config.read_text() != serialized:
+            raise ConfigError("Existing prepared_config.yaml differs; choose another output directory")
+        prepared_config.write_text(serialized, encoding="utf-8")
+        load_experiment_config(prepared_config, check_paths=True)
+
+    payload: dict[str, object] = {
+        "command": "prepare",
+        "prepared_config": str(prepared_config),
+        "training_command": "aerial-seg train --config " + shlex.quote(str(prepared_config)),
+        "config": str(config.source_path),
+        "project_name": config.project.name,
+        "adapter": config.data.adapter,
+        "dataset_root": root.as_posix(),
+        "ontology": {
+            "name": config.ontology.name,
+            "num_classes": config.ontology.num_classes,
+            "ignore_index": config.ontology.ignore_index,
+            "raw_ids": [item.raw_id for item in config.ontology.classes],
+        },
+        "data": data_report,
+        "tiling": tiling_report.to_dict() if tiling_report is not None else None,
+        "ok": bool(data_report["ok"]) and (tiling_report is None or tiling_report.ok),
+    }
+    report_path = artifact_root / "preparation_manifest.json"
+    payload["manifest_path"] = str(report_path)
+    report_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return payload
+
+
 def _train_summary(result: "TrainResult") -> dict[str, object]:
     """Deterministic, machine-readable run summary for the ``train`` command."""
 
@@ -228,6 +397,86 @@ def build_parser() -> argparse.ArgumentParser:
         "--config", required=True, help="Path to a schema_version 1 YAML config."
     )
 
+    init = commands.add_parser(
+        "init", help="Stage, inspect and onboard a dataset: draft classes.yaml and config.yaml."
+    )
+    init.add_argument(
+        "--dataset", required=True, help="A dataset directory or a ZIP archive of one."
+    )
+    init.add_argument("--output", help="New persistent project directory; source files are copied unchanged.")
+    init.add_argument(
+        "--staging-root",
+        default=None,
+        help="Base directory for extracting archives. Defaults to a system temp dir; "
+        "must not be inside the repository or the dataset.",
+    )
+    init.add_argument(
+        "--copy-directory",
+        action="store_true",
+        help="Copy a directory dataset into the staging area (default: use it in place).",
+    )
+    init.add_argument(
+        "--project-name", default=None, help="Project name for the generated config."
+    )
+    init.add_argument(
+        "--seed", type=int, default=42, help="Seed for the generated config (default: 42)."
+    )
+    init.add_argument(
+        "--device",
+        default="cpu",
+        choices=("cpu", "cuda"),
+        help="Device recorded in the generated config (default: cpu).",
+    )
+    init.add_argument(
+        "--in-channels",
+        type=int,
+        default=None,
+        help="Override the number of input channels (default: inferred from images).",
+    )
+    init.add_argument("--max-archive-bytes", type=int, default=None)
+    init.add_argument("--max-extracted-bytes", type=int, default=None)
+    init.add_argument("--max-file-count", type=int, default=None)
+
+    prepare = commands.add_parser(
+        "prepare", help="Validate a config and its dataset, optionally tile it, and emit a manifest."
+    )
+    prepare.add_argument(
+        "--config", required=True, help="Path to a schema_version 1 YAML config."
+    )
+    prepare.add_argument(
+        "--tile-size", type=int, default=None, help="Square tile edge length in pixels. Omit to skip tiling."
+    )
+    prepare.add_argument(
+        "--overlap",
+        type=float,
+        default=None,
+        help="Fractional overlap in [0, 1). Mutually exclusive with --stride.",
+    )
+    prepare.add_argument(
+        "--stride",
+        type=int,
+        default=None,
+        help="Explicit step between tile origins in pixels. Mutually exclusive with --overlap.",
+    )
+    prepare.add_argument("--image-pad-value", type=int, default=0)
+    prepare.add_argument("--mask-pad-value", type=int, default=255)
+    prepare.add_argument(
+        "--reject-small",
+        action="store_true",
+        help="Reject images smaller than the tile size instead of padding them up.",
+    )
+    prepare.add_argument(
+        "--output-root",
+        default=None,
+        help="Directory for tiles (default: <dataset_root>/tiles).",
+    )
+    prepare.add_argument(
+        "--split",
+        action="append",
+        default=None,
+        help="Split name to tile; repeatable (default: all splits).",
+    )
+
     train = commands.add_parser(
         "train", help="Train the model named in a validated config."
     )
@@ -325,6 +574,68 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
         report = _data_validate_report(config)
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0 if report["ok"] else 2
+
+    if args.command == "init":
+        from aerial_seg_lab.data import (
+            MalformedArchiveError,
+            OnboardingError,
+            StagingError,
+            UnsupportedArchiveError,
+        )
+
+        try:
+            report = _init_report(
+                args.dataset,
+                output=args.output,
+                staging_root=args.staging_root,
+                copy_directory=args.copy_directory,
+                project_name=args.project_name,
+                seed=args.seed,
+                device=args.device,
+                in_channels=args.in_channels,
+                max_archive_bytes=args.max_archive_bytes or DEFAULT_MAX_ARCHIVE_BYTES,
+                max_extracted_bytes=args.max_extracted_bytes or DEFAULT_MAX_EXTRACTED_BYTES,
+                max_file_count=args.max_file_count or DEFAULT_MAX_FILE_COUNT,
+            )
+        except (
+            ValueError,
+            OSError,
+            StagingError,
+            UnsupportedArchiveError,
+            MalformedArchiveError,
+            OnboardingError,
+            FileNotFoundError,
+            NotADirectoryError,
+        ) as error:
+            print(f"Init error: {error}", file=sys.stderr)
+            return 2
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0
+
+    if args.command == "prepare":
+        try:
+            report = _prepare_report(
+                args.config,
+                tile_size=args.tile_size,
+                overlap=args.overlap,
+                stride=args.stride,
+                image_pad_value=args.image_pad_value,
+                mask_pad_value=args.mask_pad_value,
+                reject_small=args.reject_small,
+                output_root=args.output_root,
+                splits=tuple(args.split) if args.split else None,
+            )
+        except ConfigError as error:
+            print(f"Configuration error: {error}", file=sys.stderr)
+            return 2
+        except TilingError as error:
+            print(f"Tiling error: {error}", file=sys.stderr)
+            return 2
+        except (FileNotFoundError, NotADirectoryError, ValueError) as error:
+            print(f"Prepare error: {error}", file=sys.stderr)
+            return 2
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0 if report["ok"] else 2
 

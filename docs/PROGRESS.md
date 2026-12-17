@@ -488,3 +488,146 @@ must be started separately). No GSA-004 re-work.
 - Full CPU suite: **583 passed** (was 532 before 4A; +51, no regressions).
 - No commit/push/tag; awaits owner review. Overlap reconstruction (Stage 3) and
   CLI (Stage 4) not started.
+
+## Dataset-onboarding Milestone 4B — overlap-aware tile reconstruction (implemented, in review)
+
+- Branch: `feature/dataset-tiled-reconstruction` (from `origin/main` @ `7be5266`,
+  which includes Milestone 4A merged).
+- Plan: `docs/DATASET_ONBOARDING_TILING_ROADMAP.md` (Stage 3, reconstruction only).
+- New `src/aerial_seg_lab/data/reconstruction.py` (stdlib + NumPy + Pillow; NO
+  torch/cv2/rasterio; inverts the tiling geometry from `tiling.py`).
+  - `reconstruct_predictions(manifest, predictions, *, blend_mode="vote",
+    ignore_value=255, class_range=None, weights=None, strict=True)
+    -> tuple[np.ndarray, ReconstructionReport]`.
+  - `reconstruct_dataset(manifest, predictions, *, ...)
+    -> list[tuple[np.ndarray, ReconstructionReport]]` (one per `(sample_id,
+    split)` group, canonical split order).
+  - `save_reconstruction(array, output_root, sample_id, split, *, kind,
+    report=None) -> Path`; `write_reconstruction_report(report, path) -> Path`.
+  - `ReconstructionError(ValueError)`; `ReconstructionReport` (frozen
+    `slots` dataclass, `ok` property, `to_dict()`); `RECONSTRUCTION_SCHEMA_VERSION=1`,
+    `RECONSTRUCTION_MANIFEST_NAME="reconstruction_manifest.json"`.
+- Reconstruction semantics:
+  - `blend_mode="vote"` (class masks): per-pixel majority vote over class
+    indices; ties break to the LOWER class index (labels sorted before
+    `argmax`). Ignore-value votes are tallied separately and never beat a real
+    class; a pixel with no class votes and ignore votes resolves to
+    `ignore_value`; no votes at all resolves to `0` (background).
+  - `blend_mode="average"` (logits/probabilities): per-pixel weighted mean
+    `sum(w*value)/sum(w)`; uncovered pixels -> `0.0`.
+  - Weights: `None` (uniform `1.0`), a single float, a sequence, or a
+    `Mapping[tile_id, float]`; only meaningful for `average` mode.
+  - Canvas is allocated at the PADDED size so windows that extend into the
+    padding region place correctly, then cropped to the original H x W
+    (padding removal).
+  - `strict=True` (default) raises `ReconstructionError` on missing tiles,
+    duplicate tile IDs, out-of-bounds coordinates, dimension/rank mismatch, or
+    class-range violation; `strict=False` records them in `report.errors`.
+    Out-of-bounds tiles are skipped from placement in both modes.
+  - Coverage diagnostics: `single_covered_pixels`, `multi_covered_pixels`,
+    `uncovered_pixels`, `overlap_weighted_pixels`.
+  - Deterministic: stable to tile order (label-sorted voting, fixed accumulation).
+  - No CLI (Stage 4), no tiled inference/training, no new base deps. Exports
+    added to `data/__init__.py` + top-level `__init__.py`.
+- Tests: `tests/unit/test_dataset_reconstruction.py` (**32 passed**: no-overlap
+  identity, 50% overlap averaging, majority voting + tie-break, padding removal,
+  uncovered pixels, missing tile strict/lenient, duplicate ID strict/lenient,
+  OOB strict/lenient, incompatible dims/rank, incompatible class range
+  strict/lenient, determinism, ignore-label behaviour (3), multi-sample,
+  save mask PNG / tensor .npy, write report JSON, empty manifest, no
+  predictions, bad blend mode / ignore value / class range / weights length,
+  weights applied, exports, report type).
+- Full CPU suite: **615 passed** (was 583 before 4B; +32, no regressions).
+  `git diff --check` clean (exit 0).
+- No commit/push/tag; awaits owner review. CLI (Stage 4) not started.
+
+## Dataset-onboarding Milestone 4C — dataset-init CLI (implemented, in review)
+
+- Branch: `feature/dataset-init-cli` (from `origin/main` @ `7be5266`, which
+  includes Milestones 4A + 4B).
+- Plan: `docs/DATASET_ONBOARDING_TILING_ROADMAP.md` (Stage 4, CLI only).
+- Modified `src/aerial_seg_lab/cli.py` ONLY (no new implementation modules; the
+  CLI is a thin wrapper over existing public APIs — no logic duplication, no
+  schema change, no new base deps, no torch/cv2/rasterio):
+  - `aerial-seg init --dataset DIR_OR_ZIP [--output PROJ] [--staging-root BASE]
+    [--copy-directory] [--project-name NAME] [--seed N] [--device cpu|cuda]
+    [--in-channels N] [--max-archive-bytes N] [--max-extracted-bytes N]
+    [--max-file-count N]` -> exit 0 (prints a deterministic combined JSON report:
+    `staging` + `inspection` + `onboarding`, plus generated
+    `classes.yaml`/`config.yaml`/`initialization_manifest.json` paths) or exit 2
+    (`ValueError` / `OSError` / `StagingError` / `UnsupportedArchiveError` /
+    `MalformedArchiveError` / `OnboardingError` / `FileNotFoundError` /
+    `NotADirectoryError`).
+    - `--output PROJ` stages the source, then `shutil.copytree`'s it into a fresh
+      `PROJ`, and runs inspection + onboarding THERE (the source is never modified).
+      Refused (exit 2 / `ValueError`) when `PROJ` already exists, when it
+      contains/is contained by the source, or when the source has symlinks.
+      Without `--output`, `onboard_dataset` writes into the dataset root (in
+      place) and a ZIP is staged under the system temp dir.
+    - `initialization_manifest.json` is written into the final dataset root.
+  - `aerial-seg prepare --config CFG [--tile-size N] [--overlap F] [--stride N]
+    [--image-pad-value N] [--mask-pad-value N] [--reject-small]
+    [--output-root DIR] [--split NAME ...]` -> exit 0 (deterministic preparation
+    manifest: `ontology` + `data` validation + optional `tiling`, plus
+    `prepared_config`, `training_command`, `manifest_path`) or exit 2
+    (`ConfigError` / `TilingError` / `FileNotFoundError` / `NotADirectoryError`
+    / `ValueError`).
+    - With `--tile-size N`: writes `<tiles>/tile_manifest.json`, a validated
+      `prepared_config.yaml` (data.root -> the tile dir, absolute classes_yaml),
+      and a `preparation_manifest.json`, all under the tiling output root
+      (default `<dataset_root>/tiles`). The original config file is never
+      modified. `training_command` = `aerial-seg train --config <shlex-quoted
+      prepared_config>`.
+    - Without `--tile-size`: no tiles, no `prepared_config.yaml`; a
+      `preparation_manifest.json` is written beside the source config and
+      `training_command` points at that source config.
+    - Fails (exit 2) on invalid data (`data_report.ok` is False) BEFORE writing
+      any tiles / prepared config / manifest.
+  - `_init_report()` sequences `stage_dataset` -> `inspect_dataset` ->
+    `onboard_dataset` (+ optional `shutil.copytree` into `--output`);
+    `_prepare_report()` runs `load_experiment_config` (rejects non-folder adapter)
+    -> `_data_validate_report` -> optional `tile_dataset` -> writes the
+    `prepared_config.yaml` + `preparation_manifest.json`. Both import the data
+    APIs LAZILY so the CLI stays torch-optional.
+  - Exit codes and all pre-existing commands (`doctor`, `ontology`,
+    `config validate`, `data validate`, `train`, `evaluate`, `predict`) are
+    preserved unchanged.
+- Design decisions:
+  - `TilingConfig` is NOT added to `schema.py`; tiling params are CLI-only flags
+    on `prepare` (avoids a config-schema change).
+  - `init --output` is the persistent-project path: the staged source is COPIED
+    into a brand-new directory and onboarding runs there (source untouched);
+    `--staging-root` controls the ZIP-extraction location.
+  - `prepare` writes durable artifacts to disk (not stdout-only): a validated
+    `prepared_config.yaml` + `preparation_manifest.json` when tiling runs, and a
+    `preparation_manifest.json` (beside the source config) when it does not.
+  - Reports carry no timestamps; re-running on identical FRESH input at the same
+    path yields byte-identical generated + prepared artifacts.
+- Tests: `tests/integration/test_init_prepare_cli.py` (**42 passed**; the prior
+  29 plus 13 new). New coverage this session:
+  - `init --output`: folder + ZIP sources create the project (source unmodified);
+    a valid user `classes.yaml` and a non-dataset file are preserved byte-for-byte;
+    the ZIP project stays loadable after `cleanup_staging`; an existing `--output`
+    dir is refused (exit 2, sentinel file preserved).
+  - `prepare --tile-size`: writes `prepared_config.yaml` + `preparation_manifest.json`
+    under the tile dir; the prepared config resolves to the tiled dataset (the
+    original still points at the source, and its file text is unchanged);
+    `training_command` matches the exact documented form; the on-disk manifest
+    equals the stdout report; no-tiling writes a manifest beside the source config.
+  - invalid dataset (labeled image with no mask): `prepare` exits 2 and leaves NO
+    tiles / prepared config / preparation manifest.
+  - config location-independence: the generated and prepared configs both load
+    (`check_paths=True`) from an unrelated CWD; the prepared config uses absolute
+    `data.root` / `data.classes_yaml`.
+  - determinism: identical fresh inputs at the same path -> byte-identical
+    `classes.yaml` / `config.yaml` / `initialization_manifest.json` /
+    `tiles/prepared_config.yaml` / `tiles/preparation_manifest.json`.
+- Exact test commands (this session):
+  - `CUDA_VISIBLE_DEVICES="" PYTHONDONTWRITEBYTECODE=1 bench_venv/bin/python -B
+    -m pytest tests/integration/test_init_prepare_cli.py -q -p no:cacheprovider`
+    -> **42 passed** (in 2.51s).
+  - `CUDA_VISIBLE_DEVICES="" PYTHONDONTWRITEBYTECODE=1 bench_venv/bin/python -B
+    -m pytest -q -p no:cacheprovider` -> **684 passed, 1 skipped** (CUDA
+    unavailable) in 14.32s.
+  - `git diff --check` -> clean (exit 0).
+- No commit/push/tag; awaits owner review.

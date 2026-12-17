@@ -420,3 +420,71 @@ must be started separately). No GSA-004 re-work.
 - Full CPU suite: **532 passed** (was 500; +32, no regressions).
 - No commit/push/tag; awaits owner review. Tiling/reconstruction (Stage 2) and
   CLI (Stage 4) not started.
+
+## Dataset-onboarding Milestone 4A — model-independent image tiling (implemented, in review)
+
+- Branch: `feature/dataset-tiling-preparation` (from `origin/main` @ `d483d19`,
+  which includes Milestone 3 `72a9cda`).
+- Plan: `docs/DATASET_ONBOARDING_TILING_ROADMAP.md` (Stage 2, tiling only).
+- New `src/aerial_seg_lab/data/tiling.py` (stdlib + Pillow + NumPy; NO
+  torch/cv2/rasterio; reuses `folder._is_image` / `_is_mask` /
+  `_relative_sample_id`).
+  - `tile_dataset(root, *, tile_size, overlap=None, stride=None,
+    splits=None, image_pad_value=0, mask_pad_value=255, reject_small=False,
+    output_root=None) -> TilingReport`.
+  - `TilingReport` (frozen `slots` dataclass, `ok` / `tile_count` properties,
+    `tiles_for_split(split)`, `to_dict()`); `TileRecord` (frozen `slots`,
+    `to_dict()`); `TilingError`.
+  - `write_tile_manifest(report, path)` -> `tile_manifest.json`
+    (deterministic `sort_keys=True, indent=2`); `read_tile_manifest(path)`.
+  - Constants: `TILING_SCHEMA_VERSION=1`, `DEFAULT_IMAGE_PAD_VALUE=0`,
+    `DEFAULT_MASK_PAD_VALUE=255`, `MANIFEST_FILE_NAME="tile_manifest.json"`,
+    `SUPPORTED_IMAGE_MODES=("L","P","RGB","RGBA","RGBX")`.
+- Tiling semantics (DLR `patchify_image_or_masks` compatibility reference):
+  `stride = int(tile_size * (1 - overlap))`; pad right/bottom to a multiple of
+  `tile_size` (image fill 0, mask fill 255); tile origins
+  `range(0, padded_dim - tile_size + 1, stride)`; row-major order. Image and
+  mask are cut from the SAME padded grid so windows always align.
+- **Image mode/channel preservation** (correction 1): images are decoded,
+  padded, cropped and re-saved in their *original* mode — never converted to
+  RGB. Supported modes `L`, `P`, `RGB`, `RGBA`, `RGBX` (other modes, e.g. `LA`,
+  are   rejected with a report error). The original `image_mode` and
+  `image_channels` are recorded on every `TileRecord`. For `P` images the
+  **palette table** (a fresh `P` image has Pillow's blank default) and any
+  per-index transparency are copied onto the padded image and retained through
+  crop/save, with pixel indices unchanged. PNG cannot encode `RGBX` (4th band
+  is filler), so `RGBX` tiles are written as `RGBA` while the manifest still
+  records `RGBX` / 4 channels; no real data is lost.
+- **Labeled-split pairing** (correction 2): if `masks/<split>/` exists, every
+  image must have a matching mask — a missing mask is a deterministic report
+  error (`missing mask in split ...`) and never yields an image-only training
+  tile. Masks with no matching image are also reported (`unmatched mask in
+  split ...`). Splits with no `masks/<split>/` directory are not labeled and
+  tile images without masks (no pairing errors).
+- Output layout: `<output_root>/images/<split>/<tile_id>.png` and
+  `<output_root>/masks/<split>/<tile_id>.png`; manifest at
+  `<output_root>/tile_manifest.json`. Tile ID
+  `{sample_id}__row{row}_col{col}_y{y}_x{x}` (deterministic). `output_root`
+  defaults to `<root>/tiles`; must differ from the dataset root.
+- Determinism: canonical split order (train, val, test, then alphabetical),
+  samples sorted by ID, tiles row-major.
+- Errors: invalid config / missing root / `output_root == root` raise
+  `TilingError`; per-sample issues (undecodable image/mask, unsupported image
+  mode, image-mask dimension mismatch, missing mask in a labeled split, unmatched
+  mask, `reject_small=True` on a sub-tile image) are captured into
+  `report.errors` (not raised). `reject_small=False` (default) pads small
+  images to a single tile.
+- No CLI (Stage 4), no tiling-prediction / overlap reconstruction (Stage 3),
+  no training changes, no new base deps. Exports added to `data/__init__.py` +
+  top-level `__init__.py` (incl. `SUPPORTED_IMAGE_MODES`).
+- Tests: `tests/unit/test_dataset_tiling.py` (**50 passed**: no-overlap grid,
+  50% overlap -> stride, explicit stride, zero-overlap equivalence, non-divisible
+  dims + right/bottom padding, image-zero / mask-255 pad values, image-mask window
+  alignment, tile IDs, determinism, split preservation, small-image pad/reject
+  paths,   invalid params, source-group isolation, exports; plus mode preservation
+  for grayscale / palette (incl. palette-table + transparency round-trip) /
+  RGB / RGBA / RGBX + unsupported-mode rejection, and labeled-split pairing for
+  missing mask / unmatched mask / fully paired / unlabeled split).
+- Full CPU suite: **583 passed** (was 532 before 4A; +51, no regressions).
+- No commit/push/tag; awaits owner review. Overlap reconstruction (Stage 3) and
+  CLI (Stage 4) not started.

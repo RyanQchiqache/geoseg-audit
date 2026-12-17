@@ -114,6 +114,19 @@ from aerial_seg_lab.data.onboarding import (
     read_class_metadata,
     write_onboarding_report,
 )
+from aerial_seg_lab.data.staging import (
+    STAGING_SCHEMA_VERSION,
+    DEFAULT_MAX_ARCHIVE_BYTES,
+    DEFAULT_MAX_EXTRACTED_BYTES,
+    DEFAULT_MAX_FILE_COUNT,
+    StagingError,
+    UnsupportedArchiveError,
+    MalformedArchiveError,
+    StagingReport,
+    stage_dataset,
+    cleanup_staging,
+    write_staging_report,
+)
 
 __all__ = [
     "AUDIT_SCHEMA_VERSION",
@@ -192,6 +205,17 @@ __all__ = [
     "SKYSCAPES_DENSE_20_TO_SHARED_AERIAL_3",
     "SKYSCAPES_DENSE_20",
     "SharedLabelMapping",
+    "STAGING_SCHEMA_VERSION",
+    "DEFAULT_MAX_ARCHIVE_BYTES",
+    "DEFAULT_MAX_EXTRACTED_BYTES",
+    "DEFAULT_MAX_FILE_COUNT",
+    "StagingError",
+    "UnsupportedArchiveError",
+    "MalformedArchiveError",
+    "StagingReport",
+    "stage_dataset",
+    "cleanup_staging",
+    "write_staging_report",
     "ONBOARDING_SCHEMA_VERSION",
     "PLACEHOLDER_PREFIX",
     "DEFAULT_IGNORE_INDEX",

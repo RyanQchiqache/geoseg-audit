@@ -372,3 +372,51 @@ must be started separately). No GSA-004 re-work.
   (was 422; +26, no regressions); `git diff --check` clean (exit 0).
 - No commit/push/tag; awaits owner review. Milestone 2 (onboarding: classes.yaml
   / config generation + CLI) not started (owner go-ahead required).
+
+## Dataset-onboarding Milestone 3 — safe folder/ZIP intake + staging (implemented, in review)
+
+- Branch: `feature/dataset-zip-folder-intake` (from `origin/main` @ `2a7e2a9`,
+  which includes Milestone 1 `f201644` and Milestone 2 `611a570`).
+- Plan: `docs/DATASET_ONBOARDING_TILING_ROADMAP.md` (Stage 1).
+- New `src/aerial_seg_lab/data/staging.py` (stdlib + Pillow + NumPy; NO
+  torch/cv2/rasterio; reuses `intake.inspect_dataset` +
+  `onboarding.onboard_dataset`).
+  - `stage_dataset(source, *, staging_root=None, copy_directory=False,
+    inspect=True, onboard=False, onboarding_kwargs=None, max_archive_bytes=...,
+    max_extracted_bytes=..., max_file_count=...)` -> `StagingReport`.
+  - `cleanup_staging(path, *, staging_root=None)` -> bool (rmtree only if the
+    target is strictly inside the staging base).
+  - `write_staging_report(report, path)` -> deterministic JSON;
+    `STAGING_SCHEMA_VERSION=1`.
+  - `StagingReport` is a frozen `slots` dataclass (`ok` property, `to_dict()`);
+    `StagingError` / `UnsupportedArchiveError` / `MalformedArchiveError`.
+  - Defaults: `DEFAULT_MAX_ARCHIVE_BYTES=100MiB`,
+    `DEFAULT_MAX_EXTRACTED_BYTES=500MiB`, `DEFAULT_MAX_FILE_COUNT=20000`
+    (all overridable).
+- Source: directory (preserved in place by default, warning emitted;
+  `copy_directory=True` copies) OR `.zip`. Non-zip file ->
+  `UnsupportedArchiveError`; missing source -> `FileNotFoundError`.
+- Safe ZIP extraction (NOT `extractall`): per-member rejection of absolute
+  paths (unix + Windows), `..` traversal, symlink entries (`external_attr`),
+  special files, and duplicate member paths; post-extraction symlink re-scan;
+  `is_relative_to` containment on every dest; enforces archive/extracted-size
+  and file-count limits.
+- Staging-base safety: base auto-created; REFUSED if inside the repo (walk up
+  to `.git`) or inside the source dataset / archive dir (never extracts into
+  user data dir). Deterministic staging dir name
+  `aerial_seg_staging_<sha256(source)[:16]>`.
+- Reuse: `inspect=True` -> `inspect_dataset(detected_root).to_dict()`;
+  `onboard=True` -> `onboard_dataset(...).to_dict()`. Inspection/onboarding
+  failures are captured into `report.errors` (not raised); staging errors
+  always raise. Dataset root = single wrapper dir holding `images/`|`masks/`
+  peeled, else the staging root.
+- No CLI (Stage 4), no tiling/reconstruction, no training changes, no new base
+  deps. Exports added to `data/__init__.py` + top-level `__init__.py`.
+- Tests: `tests/unit/test_dataset_staging.py` (**32 passed**: directory/zip/nested
+  roots, onboarding reuse + failure capture + classes.yaml preservation, unsafe
+  paths [traversal/absolute/Windows-absolute/duplicate/symlink/post-scan], limits
+  [archive/extracted/filecount], invalid sources [malformed/unsupported/missing/
+  repo-refuse/inside-source-refuse], reports + cleanup, exports).
+- Full CPU suite: **532 passed** (was 500; +32, no regressions).
+- No commit/push/tag; awaits owner review. Tiling/reconstruction (Stage 2) and
+  CLI (Stage 4) not started.

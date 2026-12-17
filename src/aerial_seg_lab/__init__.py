@@ -57,6 +57,13 @@ from aerial_seg_lab.data.spatial import (
     validate_card_spatial,
     validate_spatial_metadata,
 )
+from aerial_seg_lab.data.intake import (
+    INTAKE_SCHEMA_VERSION,
+    DatasetInspectionReport,
+    SplitInspection,
+    inspect_dataset,
+    write_inspection_report,
+)
 from aerial_seg_lab.metrics import (
     SegmentationReport,
     confusion_matrix,
@@ -75,6 +82,7 @@ from aerial_seg_lab.manifest import (
 __all__ = [
     "ClassDefinition",
     "ClassesFileError",
+    "INTAKE_SCHEMA_VERSION",
     "BUILTIN_ONTOLOGIES",
     "DatasetCard",
     "DatasetCardError",
@@ -82,6 +90,10 @@ __all__ = [
     "FolderAdapter",
     "FolderAdapterError",
     "FolderReport",
+    "DatasetInspectionReport",
+    "SplitInspection",
+    "inspect_dataset",
+    "write_inspection_report",
     "LeakageAuditError",
     "LeakageAuditFinding",
     "LeakageAuditReport",

@@ -92,6 +92,13 @@ from aerial_seg_lab.data.mappings import (
     SKYSCAPES_DENSE_20_TO_SHARED_AERIAL_3,
 )
 from aerial_seg_lab.data.shared import SharedLabelMapping
+from aerial_seg_lab.data.intake import (
+    INTAKE_SCHEMA_VERSION,
+    DatasetInspectionReport,
+    SplitInspection,
+    inspect_dataset,
+    write_inspection_report,
+)
 
 __all__ = [
     "AUDIT_SCHEMA_VERSION",
@@ -106,15 +113,18 @@ __all__ = [
     "ClassDefinition",
     "ClassesFileError",
     "BUILTIN_ONTOLOGIES",
+    "INTAKE_SCHEMA_VERSION",
     "BUILTIN_SHARED_MAPPINGS",
     "DatasetCard",
     "DatasetCardError",
+    "DatasetInspectionReport",
     "DatasetInventory",
     "FLAIR_12",
     "FLAIR_12_TO_SHARED_AERIAL_3",
     "FolderAdapter",
     "FolderAdapterError",
     "FolderReport",
+    "inspect_dataset",
     "geo_available",
     "LeakageAuditError",
     "LeakageAuditFinding",
@@ -134,6 +144,7 @@ __all__ = [
     "SEVERITY_ERROR",
     "SEVERITY_INFO",
     "SEVERITY_WARNING",
+    "SplitInspection",
     "SplitInventory",
     "SplitReport",
     "SPLIT_ROLE_LABELED",
@@ -169,6 +180,7 @@ __all__ = [
     "write_card_file",
     "write_classes_file",
     "write_mapping_file",
+    "write_inspection_report",
     "write_report_file",
 ]
 

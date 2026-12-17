@@ -341,3 +341,34 @@ must be started separately). No GSA-004 re-work.
   repository root and an external CWD pass.
 - External scripts using the old top-level imports must migrate; the root and
   legacy READMEs document the new paths.
+
+## Dataset-onboarding Milestone 1 — inspection API (implemented, in review)
+
+- Branch: `feature/dataset-intake-inspection` (from `origin/main` @ `1b76c87`).
+- Plan: `docs/DATASET_ONBOARDING_TILING_ROADMAP.md`.
+- New `src/aerial_seg_lab/data/intake.py`: public, ontology-free, deterministic
+  folder-dataset inspection API.
+  - `inspect_dataset(root, *, splits=None)` -> `DatasetInspectionReport`.
+  - `write_inspection_report(report, path)` -> deterministic sorted-keys JSON.
+  - `INTAKE_SCHEMA_VERSION=1`; `SplitInspection` + `DatasetInspectionReport`
+    are frozen `slots` dataclasses with `to_dict()`.
+  - Reuses `folder.py` private helpers (`_relative_sample_id`, `_is_image`,
+    `_is_mask`, `_KNOWN_SPLITS`). Pillow + NumPy only (no torch/cv2/rasterio).
+  - Channel detection uses the ORIGINAL Pillow mode (`_MODE_CHANNELS`:
+    1/L/I/F/P -> 1, RGB -> 3, RGBA/RGBX/CMYK -> 4), NOT `convert("RGB")`.
+    `P` (palette/indexed) is treated as one indexed channel (common in
+    segmentation datasets) and the original mode is preserved in the report
+    via a new `image_modes` field; genuinely unsupported modes (e.g. `LA`)
+    raise a clear `ValueError`.
+- Semantics (verified): split is *labeled* iff `masks/<split>/` exists else
+  *prediction*; a prediction split has no expected masks (nothing "missing");
+  image channels/formats/dimensions reported for all images; unique raw mask IDs
+  reported for labeled splits only; duplicate-ID and image/mask dimension
+  mismatches detected; splits auto-discovered from `images/` subdirs (explicit
+  `splits=` reports absent ones with `exists=False`).
+- Exports added to `data/__init__.py` + top-level `__init__.py`.
+- Tests: `tests/unit/test_dataset_intake.py` (**26 passed**, incl. channel
+  detection + palette-mode regression tests); full CPU suite **448 passed**
+  (was 422; +26, no regressions); `git diff --check` clean (exit 0).
+- No commit/push/tag; awaits owner review. Milestone 2 (onboarding: classes.yaml
+  / config generation + CLI) not started (owner go-ahead required).
